@@ -92,7 +92,7 @@ class TelegramAccount(Base):
  phone_number:Mapped[str]=mapped_column(String(24),unique=True)
  created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now())
 class Steps(StatesGroup):
- qty=State(); target=State(); deposit=State(); category=State(); service=State(); deletecat=State(); min_deposit=State(); payment_method=State(); payment_number=State()
+ qty=State(); target=State(); deposit=State(); category=State(); service=State(); deletecat=State(); min_deposit=State(); payment_method=State(); payment_number=State(); service_name=State(); service_price=State(); edit_service_name=State(); edit_service_price=State()
 engine=None
 Session=None
 def keyboard(admin=False):
@@ -335,15 +335,36 @@ async def admin_action(c:CallbackQuery,state:FSMContext):
  elif a=="addcat": await state.set_state(Steps.category); await c.message.answer("Send category name.")
  elif a=="addsvc":
   async with Session() as s: cats=(await s.scalars(select(Category).order_by(Category.id))).all()
-  if not cats: await c.message.answer("Create a category first.")
-  else:
-   await state.set_state(Steps.service); await c.message.answer("Send: category_id | service name | price_per_1000 | min_quantity | max_quantity\nExample: 1 | Telegram Members | 8.50 | 100 | 50000\n"+ "\n".join(f"{x.id}: {x.name}" for x in cats))
+  if not cats: await c.message.answer("আগে একটি Category তৈরি করুন।")
+  else: await c.message.answer("যে Category-তে Service যোগ করবেন সেটি নির্বাচন করুন:",reply_markup=inline([[(f"{x.name} (ID: {x.id})",f"svcaddcat:{x.id}")] for x in cats]))
  elif a=="cats":
   async with Session() as s: xs=(await s.scalars(select(Category).order_by(Category.id))).all()
-  await c.message.answer("\n".join(f"{x.id}: {x.name} [{'ON' if x.active else 'OFF'}]" for x in xs) or "No categories.")
+  if not xs: await c.message.answer("No categories.")
+  for x in xs: await c.message.answer(f"📂 {x.name} · ID {x.id} · {'ON' if x.active else 'OFF'}",reply_markup=inline([[('🔴 Turn OFF' if x.active else '🟢 Turn ON',f"adm:cattoggle:{x.id}")]]))
  elif a=="svcs":
-  async with Session() as s: xs=(await s.execute(select(Service,Category.name).join(Category))).all()
-  await c.message.answer("\n".join(f"{v.id}: {cat} / {v.name} / {v.price_per_1000} {'fixed price' if v.pricing_type=='fixed' else 'per 1000'}" for v,cat in xs) or "No services.")
+  async with Session() as s: xs=(await s.execute(select(Service,Category.name).join(Category).order_by(Service.id))).all()
+  if not xs: await c.message.answer("No services.")
+  for v,cat in xs: await c.message.answer(f"🧾 {cat} / {v.name}\nID: {v.id} · Price: {v.price_per_1000} · {'ON' if v.active else 'OFF'}",reply_markup=inline([[('✏️ Edit Name',f"adm:svcname:{v.id}"),('💰 Edit Price',f"adm:svcprice:{v.id}")],[('🔴 Turn OFF' if v.active else '🟢 Turn ON',f"adm:svctoggle:{v.id}")]]))
+ elif a=="cattoggle":
+  cid=int(c.data.split(":",2)[2])
+  async with Session() as s:
+   x=await s.get(Category,cid)
+   if not x: await c.answer("Category not found",show_alert=True); return
+   x.active=not x.active; active=x.active; await s.commit()
+  await c.answer("Category "+("ON" if active else "OFF"))
+  await c.message.answer(f"Category {cid} is now {'ON' if active else 'OFF'}.")
+ elif a=="svctoggle":
+  sid=int(c.data.split(":",2)[2])
+  async with Session() as s:
+   x=await s.get(Service,sid)
+   if not x: await c.answer("Service not found",show_alert=True); return
+   x.active=not x.active; active=x.active; await s.commit()
+  await c.answer("Service "+("ON" if active else "OFF"))
+  await c.message.answer(f"Service {sid} is now {'ON' if active else 'OFF'}.")
+ elif a in ("svcname","svcprice"):
+  sid=int(c.data.split(":",2)[2]); await state.update_data(edit_service_id=sid)
+  if a=="svcname": await state.set_state(Steps.edit_service_name); await c.message.answer("নতুন Service Name লিখুন।")
+  else: await state.set_state(Steps.edit_service_price); await c.message.answer("নতুন Price লিখুন (প্রতি 1K / fixed package price)।")
  elif a=="delcat": await state.set_state(Steps.deletecat); await c.message.answer("Send category ID to delete.")
  elif a=="mindeposit":
   async with Session() as s: current=await get_min_deposit(s)
@@ -428,12 +449,66 @@ async def set_min_deposit_command(m:Message):
   await s.commit()
  await m.answer(f"✅ Minimum Deposit আপডেট হয়েছে: {value:.2f} BDT")
 async def add_category(m:Message,state:FSMContext):
+ if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
  name=(m.text or "").strip()
  if not name or len(name)>120: return await m.answer("Name must be 1–120 characters.")
  async with Session() as s:
   if await s.scalar(select(Category).where(Category.name==name)): return await m.answer("Already exists.")
   s.add(Category(name=name)); await s.commit()
  await state.clear(); await m.answer("Category created.")
+async def select_service_category(c:CallbackQuery,state:FSMContext):
+ if c.from_user.id not in ADMINS: return await c.answer("Unauthorized",show_alert=True)
+ try: cid=int(c.data.split(":",1)[1])
+ except Exception: return await c.answer("Invalid category",show_alert=True)
+ async with Session() as s: cat=await s.get(Category,cid)
+ if not cat: return await c.answer("Category not found",show_alert=True)
+ await state.update_data(new_service_category_id=cid)
+ await state.set_state(Steps.service_name)
+ await c.message.answer(f"📂 Category: {cat.name}\nএখন Service Name লিখুন।")
+ await c.answer()
+async def service_name(m:Message,state:FSMContext):
+ if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
+ name=(m.text or "").strip()
+ if not name or len(name)>160: return await m.answer("Service name 1–160 অক্ষরের মধ্যে লিখুন।")
+ await state.update_data(new_service_name=name)
+ await state.set_state(Steps.service_price)
+ await m.answer(f"Service: {name}\nএখন Price লিখুন। উদাহরণ: 8 বা 8.50")
+async def service_price(m:Message,state:FSMContext):
+ if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
+ try:
+  price=Decimal((m.text or "").strip())
+  if not price.is_finite() or price<0: raise ValueError()
+ except Exception: return await m.answer("সঠিক Price লিখুন। উদাহরণ: 8 বা 8.50")
+ data=await state.get_data(); cid=data.get("new_service_category_id"); name=data.get("new_service_name")
+ async with Session() as s:
+  cat=await s.get(Category,cid)
+  if not cat: await state.clear(); return await m.answer("Category পাওয়া যায়নি। আবার চেষ্টা করুন।")
+  row=Service(category_id=cid,name=name,price_per_1000=price,min_quantity=100,max_quantity=100000)
+  s.add(row); await s.commit(); await s.refresh(row)
+ await state.clear()
+ await m.answer(f"✅ Service Added\n📂 Category: {cat.name}\n🧾 Name: {name}\n💰 Price: {price} BDT / 1K\n🆔 Service ID: {row.id}")
+async def edit_service_name(m:Message,state:FSMContext):
+ if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
+ name=(m.text or "").strip()
+ if not name or len(name)>160: return await m.answer("নাম 1–160 অক্ষরের মধ্যে লিখুন।")
+ data=await state.get_data(); sid=data.get("edit_service_id")
+ async with Session() as s:
+  row=await s.get(Service,sid)
+  if not row: await state.clear(); return await m.answer("Service পাওয়া যায়নি।")
+  row.name=name; await s.commit()
+ await state.clear(); await m.answer(f"✅ Service name আপডেট হয়েছে: {name}")
+async def edit_service_price(m:Message,state:FSMContext):
+ if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
+ try:
+  price=Decimal((m.text or "").strip())
+  if not price.is_finite() or price<0: raise ValueError()
+ except Exception: return await m.answer("সঠিক Price লিখুন। উদাহরণ: 8 বা 8.50")
+ data=await state.get_data(); sid=data.get("edit_service_id")
+ async with Session() as s:
+  row=await s.get(Service,sid)
+  if not row: await state.clear(); return await m.answer("Service পাওয়া যায়নি।")
+  row.price_per_1000=price; pricing=row.pricing_type; await s.commit()
+ await state.clear(); await m.answer(f"✅ Price আপডেট হয়েছে: {price} BDT "+("fixed package" if pricing=="fixed" else "per 1K"))
 async def add_service(m:Message,state:FSMContext):
  try:
   parts=[x.strip() for x in m.text.split("|")]
@@ -587,9 +662,9 @@ async def main():
  dp.message.register(support,F.text.in_({"Support","🎧 SUPPORT"})); dp.message.register(refer,F.text.in_({"Refer","🧬 REFER & EARN"}))
  dp.message.register(orders,F.text.in_({"My Order","📦 MY ORDER"})); dp.message.register(price_info,F.text=="🔔 PRICE & INFO"); dp.message.register(admin,F.text=="Admin Panel")
  dp.callback_query.register(category,F.data.startswith("cat:") | F.data.startswith("group:")); dp.callback_query.register(choose_service,F.data.startswith("svc:"))
- dp.callback_query.register(admin_action,F.data.startswith("adm:")); dp.callback_query.register(deposit_review,F.data.startswith("dapprove:") | F.data.startswith("dreject:")); dp.callback_query.register(order_confirm,F.data=="order:confirm"); dp.callback_query.register(order_cancel,F.data=="order:cancel"); dp.callback_query.register(order_status_action,F.data.startswith("orderstatus:"))
+ dp.callback_query.register(admin_action,F.data.startswith("adm:")); dp.callback_query.register(select_service_category,F.data.startswith("svcaddcat:")); dp.callback_query.register(deposit_review,F.data.startswith("dapprove:") | F.data.startswith("dreject:")); dp.callback_query.register(order_confirm,F.data=="order:confirm"); dp.callback_query.register(order_cancel,F.data=="order:cancel"); dp.callback_query.register(order_status_action,F.data.startswith("orderstatus:"))
  dp.message.register(quantity,Steps.qty); dp.message.register(target,Steps.target); dp.message.register(deposit_amount,Steps.deposit)
- dp.message.register(add_category,Steps.category); dp.message.register(add_service,Steps.service); dp.message.register(delete_category,Steps.deletecat); dp.message.register(set_min_deposit,Steps.min_deposit); dp.message.register(add_payment_method,Steps.payment_method); dp.message.register(set_payment_number,Steps.payment_number)
+ dp.message.register(add_category,Steps.category); dp.message.register(service_name,Steps.service_name); dp.message.register(service_price,Steps.service_price); dp.message.register(edit_service_name,Steps.edit_service_name); dp.message.register(edit_service_price,Steps.edit_service_price); dp.message.register(add_service,Steps.service); dp.message.register(delete_category,Steps.deletecat); dp.message.register(set_min_deposit,Steps.min_deposit); dp.message.register(add_payment_method,Steps.payment_method); dp.message.register(set_payment_number,Steps.payment_number)
  import uvicorn
  from webapp import app as website_app
  config=uvicorn.Config(website_app,host="0.0.0.0",port=int(os.getenv("PORT","10000")),log_level="info")
