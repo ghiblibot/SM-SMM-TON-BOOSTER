@@ -961,7 +961,12 @@ async def main():
   await c.execute(text("ALTER TABLE services ADD COLUMN IF NOT EXISTS provider_service_id VARCHAR(80)"))
   await c.execute(text("ALTER TABLE services ADD COLUMN IF NOT EXISTS provider_server_id INTEGER REFERENCES provider_servers(id)"))
   await c.execute(text("ALTER TABLE orders ADD COLUMN IF NOT EXISTS provider_order_id VARCHAR(80)"))
- await configure_smmrx_from_env()
+ if await configure_smmrx_from_env():
+  try:
+   count,cats=await sync_smmrx_catalog()
+   log.info("Initial SMMRX catalog sync: %s services in %s categories",count,cats)
+  except Exception as e:
+   log.warning("Initial SMMRX catalog sync failed: %s",str(e)[:200])
  async with Session() as s:
   provider=await s.scalar(select(ProviderServer).where(ProviderServer.name=="SMMRX",ProviderServer.active.is_(True)))
   if not provider or not provider.api_url or not provider.api_key:
