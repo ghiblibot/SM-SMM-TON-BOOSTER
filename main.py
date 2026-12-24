@@ -56,6 +56,12 @@ class Deposit(Base):
  provider_payment_id:Mapped[str|None]=mapped_column(String(160),unique=True,nullable=True)
  status:Mapped[str]=mapped_column(String(32),default="awaiting_gateway")
  created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now())
+class TelegramAccount(Base):
+ __tablename__="telegram_accounts"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True,autoincrement=True)
+ country_code:Mapped[str]=mapped_column(String(8))
+ phone_number:Mapped[str]=mapped_column(String(24),unique=True)
+ created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now())
 class Steps(StatesGroup):
  qty=State(); target=State(); deposit=State(); category=State(); service=State(); deletecat=State()
 engine=None
