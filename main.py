@@ -448,11 +448,11 @@ async def main():
   await c.execute(text("ALTER TABLE categories ADD COLUMN IF NOT EXISTS kind VARCHAR(24) NOT NULL DEFAULT 'smm'"))
   await c.execute(text("ALTER TABLE services ADD COLUMN IF NOT EXISTS pricing_type VARCHAR(20) NOT NULL DEFAULT 'per_1000'"))
  async with Session() as s:
-  topup=await s.scalar(select(Category).where(Category.name=="FREE FIRE TOP-UP"))
+  topup=await s.scalar(select(Category).where(Category.name.in_(["🎮 FREE FIRE TOP-UP","FREE FIRE TOP-UP"])))
   if topup is None:
-   topup=Category(name="FREE FIRE TOP-UP",kind="topup",active=True); s.add(topup); await s.flush()
+   topup=Category(name="🎮 FREE FIRE TOP-UP",kind="topup",active=True); s.add(topup); await s.flush()
   else:
-   topup.kind="topup"; topup.active=True
+   topup.name="🎮 FREE FIRE TOP-UP"; topup.kind="topup"; topup.active=True
   packages=[("Weekly",158),("Monthly",788),("25 Diamond",22),("50 Diamond",38),("115 Diamond",79),("240 Diamond",158),("355 Diamond",240),("505 Diamond",340),("610 Diamond",400),("850 Diamond",558),("1090 Diamond",716),("1240 Diamond",800),("2530 Diamond",1600),("5060 Diamond",3200),("7590 Diamond",4800),("10120 Diamond",6400)]
   for name,price in packages:
    item=await s.scalar(select(Service).where(Service.category_id==topup.id,Service.name==name))
