@@ -120,14 +120,23 @@ async def orders(m:Message):
  async with Session() as s: rows=(await s.scalars(select(Order).where(Order.user_id==m.from_user.id).order_by(Order.id.desc()).limit(10))).all()
  await m.answer("\n".join(f"#{o.id} · {o.quantity} units · {o.total} · {o.status}" for o in rows) or "No orders yet.")
 async def deposit_start(m:Message,state:FSMContext):
- await state.set_state(Steps.deposit); await m.answer("Send deposit amount. Checkout is currently locked until an approved merchant payment API is connected.")
+ await state.set_state(Steps.deposit)
+ await m.answer("💳 Add Balance\\n\\nআপনি কত টাকা deposit করতে চান, amount লিখুন।\\n\\n🔻 Minimum Deposit: 10.00 BDT\\n📝 Example: 100\\n\\n↩️ Cancel করতে /cancel লিখুন।")
 async def deposit_amount(m:Message,state:FSMContext):
  try:
-  a=Decimal((m.text or "").strip())
-  if not a.is_finite() or a<10 or a>1000000: raise InvalidOperation()
- except (InvalidOperation,ValueError): return await m.answer("Enter a valid amount (minimum 10).")
+  raw=(m.text or "").strip()
+  a=Decimal(raw)
+  if not a.is_finite() or a<10 or a>1000000 or a.as_tuple().exponent < -2: raise InvalidOperation()
+ except (InvalidOperation,ValueError):
+  return await m.answer("❌ সঠিক Amount লিখুন। Minimum Deposit: 10.00 BDT\\nExample: 100")
+ async with Session() as s:
+  row=Deposit(user_id=m.from_user.id,amount=a.quantize(Decimal("0.01")),method="gateway_pending",status="awaiting_gateway")
+  s.add(row)
+  await s.commit()
+  await s.refresh(row)
  await state.clear()
- await m.answer("Automatic checkout is not configured yet. No payment was requested and no balance was credited. To enable real bKash/Nagad/Rocket checkout, the approved merchant API credentials and verification webhook are required.")
+ amount_text=f"{a.quantize(Decimal('0.01')):.2f}"
+ await m.answer("🧾 Payment Request Created\\n━━━━━━━━━━━━━━━━━━━━\\n🆔 Payment ID: \\n#" + str(row.id) + "\\n\\n💰 Amount: " + amount_text + " BDT\\n\\n⏳ Status: Awaiting payment gateway setup\\n\\nPAY NOW এখনো চালু হয়নি। অনুমোদিত payment gateway সংযুক্ত হলে এই Payment ID দিয়ে checkout চালু হবে। এখনো কোনো টাকা কাটা হয়নি এবং balance-এ কোনো টাকা যোগ হয়নি।",reply_markup=keyboard(m.from_user.id in ADMINS))
 async def admin(m:Message):
  if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
  await m.answer("Admin Panel",reply_markup=inline([[("Add Category","adm:addcat"),("List Categories","adm:cats")],[("Add Service","adm:addsvc"),("List Services","adm:svcs")],[("Delete Category","adm:delcat")]]))
