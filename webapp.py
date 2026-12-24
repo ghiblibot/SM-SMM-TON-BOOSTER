@@ -120,6 +120,8 @@ async def _rpc(method,params):
 async def _verify_bep20(tx_hash,wallet,quote_block):
     if not re.fullmatch(r"0x[a-fA-F0-9]{64}",tx_hash): return None
     try:
+        chain=await _rpc("eth_chainId",[])
+        if str(chain).lower()!="0x38": return None
         receipt=await _rpc("eth_getTransactionReceipt",[tx_hash])
         if not receipt or receipt.get("status")!="0x1": return None
         latest=await _rpc("eth_blockNumber",[])
@@ -146,6 +148,8 @@ async def usdt_quote(token:str):
         if not d or d.status not in ("pending_payment","awaiting_gateway"): raise HTTPException(409,"Deposit request is no longer open")
         wallet=await _setting(s,"usdt_bep20_wallet","")
         if not re.fullmatch(r"0x[a-fA-F0-9]{40}",wallet): raise HTTPException(503,"Admin has not configured a valid BEP20 wallet")
+        chain=await _rpc("eth_chainId",[])
+        if str(chain).lower()!="0x38": raise HTTPException(503,"BSC mainnet RPC unavailable")
         quote_block=await _rpc("eth_blockNumber",[])
         requested=Decimal(d.amount)
         amount=(requested/rate).quantize(Decimal("0.000001"),rounding=ROUND_DOWN)
