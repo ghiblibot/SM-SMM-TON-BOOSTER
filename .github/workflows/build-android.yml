@@ -4,6 +4,9 @@ on:
   push:
     paths:
       - "android/**"
+      - "main.py"
+      - "webapp.py"
+      - "website/**"
       - ".github/workflows/build-android.yml"
   pull_request:
     paths:
