@@ -1,6 +1,8 @@
 import asyncio, logging, os, secrets
 from decimal import Decimal, InvalidOperation
 from datetime import datetime
+from urllib.parse import urlparse
+from sqlalchemy import text
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
@@ -23,6 +25,7 @@ class User(Base):
  __tablename__="users"
  id:Mapped[int]=mapped_column(BigInteger,primary_key=True)
  balance:Mapped[Decimal]=mapped_column(Numeric(14,2),default=Decimal("0"))
+ referral_rewards:Mapped[Decimal]=mapped_column(Numeric(14,2),default=Decimal("0"))
  referred_by:Mapped[int|None]=mapped_column(BigInteger,nullable=True)
  created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now())
 class Category(Base):
@@ -36,6 +39,8 @@ class Service(Base):
  category_id:Mapped[int]=mapped_column(ForeignKey("categories.id",ondelete="CASCADE"))
  name:Mapped[str]=mapped_column(String(160))
  price_per_1000:Mapped[Decimal]=mapped_column(Numeric(14,4))
+ min_quantity:Mapped[int]=mapped_column(Integer,default=100)
+ max_quantity:Mapped[int]=mapped_column(Integer,default=100000)
  active:Mapped[bool]=mapped_column(Boolean,default=True)
 class Order(Base):
  __tablename__="orders"
@@ -115,17 +120,64 @@ async def choose_service(c:CallbackQuery,state:FSMContext):
  async with Session() as s: v=await s.get(Service,sid)
  if not v or not v.active: await c.answer("Service unavailable",show_alert=True); return
  await state.update_data(service_id=sid); await state.set_state(Steps.qty)
- await c.message.answer(f"{v.name}\nPrice per 1,000: {v.price_per_1000}\nSend quantity.")
+ await c.message.answer(f"🔢 <b>Enter Quantity</b>\n\n📦 Service: <b>{v.name}</b>\n💵 Rate: <b>{Decimal(v.price_per_1000):.2f} BDT / 1K</b>\n🔻 Minimum: <b>{v.min_quantity}</b>\n🔺 Maximum: <b>{v.max_quantity}</b>\n\nশুধু quantity number লিখুন।",parse_mode="HTML")
  await c.answer()
 async def quantity(m:Message,state:FSMContext):
- try:
-  q=int((m.text or "").strip())
-  if not 1<=q<=10000000: raise ValueError()
- except ValueError: return await m.answer("Send a valid quantity.")
- await state.update_data(quantity=q); await state.set_state(Steps.target); await m.answer("Send the public target link.")
+ data=await state.get_data()
+ async with Session() as s: v=await s.get(Service,data.get("service_id"))
+ if not v or not v.active:
+  await state.clear(); return await m.answer("এই সার্ভিসটি এখন unavailable।",reply_markup=keyboard(m.from_user.id in ADMINS))
+ raw=(m.text or "").strip()
+ if not raw.isascii() or not raw.isdigit():
+  return await m.answer("⚠️ <b>Invalid Quantity</b>\nQuantity শুধু সংখ্যা দিয়ে লিখুন। উদাহরণ:\n<code>1000</code>",parse_mode="HTML")
+ q=int(raw)
+ if q<v.min_quantity or q>v.max_quantity:
+  return await m.answer(f"⚠️ Quantity সীমার বাইরে।\nMinimum: {v.min_quantity}\nMaximum: {v.max_quantity}")
+ total=(Decimal(q)*Decimal(v.price_per_1000)/Decimal(1000)).quantize(Decimal("0.01"))
+ await state.update_data(quantity=q,estimated_total=str(total))
+ await state.set_state(Steps.target)
+ await m.answer(f"🔗 <b>Submit Target Link</b>\n\n🔢 Quantity: <b>{q}</b>\n💵 Order Cost: <b>{total:.2f} BDT</b>\n\nএখন post/profile/video-এর সম্পূর্ণ public link পাঠান।\nExample:\n<code>https://t.me/example/123</code>\n\n↩️ Back করতে /cancel লিখুন।",parse_mode="HTML")
 async def target(m:Message,state:FSMContext):
+ link=(m.text or "").strip()
+ try:
+  u=urlparse(link); valid=u.scheme in ("https","http") and bool(u.netloc) and " " not in link and len(link)<=1000
+ except Exception: valid=False
+ if not valid: return await m.answer("⚠️ Invalid Link. সম্পূর্ণ https:// link পাঠান।")
+ data=await state.get_data()
+ async with Session() as s: v=await s.get(Service,data.get("service_id"))
+ if not v or not v.active:
+  await state.clear(); return await m.answer("Service unavailable. আবার NEW ORDER থেকে শুরু করুন।",reply_markup=keyboard(m.from_user.id in ADMINS))
+ q=int(data["quantity"]); total=(Decimal(q)*Decimal(v.price_per_1000)/Decimal(1000)).quantize(Decimal("0.01"))
+ await state.update_data(target=link,estimated_total=str(total))
+ await m.answer(f"🧾 <b>Confirm Your Order</b>\n━━━━━━━━━━━━━━━━━━━━\n📦 Service: <b>{v.name}</b>\n🔢 Quantity: <b>{q}</b>\n🔗 Target: {link}\n💵 Total Cost: <b>{total:.2f} BDT</b>\n\nConfirm করলে ব্যালেন্স থেকে টাকা কেটে Order Pending হবে।",parse_mode="HTML",reply_markup=inline([[("✅ Confirm Order","order:confirm"),("❌ Cancel","order:cancel")]]))
+async def order_confirm(c:CallbackQuery,state:FSMContext):
+ data=await state.get_data()
+ if not all(k in data for k in ("service_id","quantity","target")):
+  await state.clear(); return await c.answer("Order session expired. আবার শুরু করুন।",show_alert=True)
+ async with Session() as s:
+  u=await s.get(User,c.from_user.id); v=await s.get(Service,int(data["service_id"]))
+  if not u or not v or not v.active: return await c.answer("User/service unavailable",show_alert=True)
+  q=int(data["quantity"])
+  if q<v.min_quantity or q>v.max_quantity: return await c.answer("Quantity limit changed. Please retry.",show_alert=True)
+  total=(Decimal(q)*Decimal(v.price_per_1000)/Decimal(1000)).quantize(Decimal("0.01"))
+  if Decimal(u.balance)<total:
+   await c.answer("Insufficient balance. আগে Deposit করুন।",show_alert=True)
+   await c.message.answer(f"❌ পর্যাপ্ত Balance নেই।\nOrder Cost: {total:.2f} BDT\nAvailable: {Decimal(u.balance):.2f} BDT",reply_markup=keyboard(c.from_user.id in ADMINS))
+   await state.clear(); return
+  u.balance=Decimal(u.balance)-total
+  row=Order(user_id=c.from_user.id,service_id=v.id,quantity=q,total=total,target=data["target"],status="pending_manual")
+  s.add(row); await s.commit(); await s.refresh(row)
+  oid=row.id; bal=u.balance; service_name=v.name
  await state.clear()
- await m.answer("Order placement is temporarily disabled. The SMM provider API is not connected, so no order was created and no balance was deducted.",reply_markup=keyboard(m.from_user.id in ADMINS))
+ await c.message.edit_text(f"✅ <b>Order Submitted</b>\n━━━━━━━━━━━━━━━━━━━━\n🆔 Order ID: <code>#{oid}</code>\n📦 Service: <b>{service_name}</b>\n🔢 Quantity: <b>{q}</b>\n💵 Paid: <b>{total:.2f} BDT</b>\n📌 Status: <b>Pending (manual fulfillment)</b>\n💰 Balance: <b>{bal:.2f} BDT</b>\n\nProvider automation এখনো সংযুক্ত নয়; Admin বাস্তবে কাজ সম্পন্ন না করা পর্যন্ত Completed দেখাবে না।",parse_mode="HTML",reply_markup=keyboard(c.from_user.id in ADMINS))
+ for aid in ADMINS:
+  try:
+   await c.bot.send_message(aid,f"📦 New order #{oid}\nUser: {c.from_user.id}\nService: {service_name}\nQty: {q}\nCost: {total} BDT\nTarget: {data['target']}",reply_markup=inline([[("⚙️ Processing",f"orderstatus:processing:{oid}")],[("✅ Completed",f"orderstatus:completed:{oid}")],[("↩️ Cancel + Refund",f"orderstatus:cancelled:{oid}")]]))
+  except Exception: pass
+ await c.answer("Order submitted")
+async def order_cancel(c:CallbackQuery,state:FSMContext):
+ await state.clear(); await c.message.edit_text("❌ Order cancelled. কোনো টাকা কাটা হয়নি।"); await c.answer()
+
 async def account(m:Message):
  async with Session() as s: u=await s.get(User,m.from_user.id); u=u or await ensure_user(s,m.from_user); await s.commit()
  await m.answer(f"Account ID: {u.id}\nBalance: {u.balance}")
