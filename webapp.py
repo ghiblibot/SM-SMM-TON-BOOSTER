@@ -87,7 +87,7 @@ async def checkout_info(token:str):
         methods=[{"method":x.method,"name":x.display_name or x.method.title(),"number":x.number,"account_name":x.account_name} for x in configs]
         wallet_row=await s.get(SystemSetting,"usdt_bep20_wallet")
         wallet=wallet_row.value if wallet_row else ""
-        if wallet and not any(x["method"]=="usdt" for x in methods): methods.append({"method":"usdt","name":"USDT","number":"","account_name":"BEP20"})
+        if not any(x["method"]=="usdt" for x in methods): methods.append({"method":"usdt","name":"USDT","number":"","account_name":"BEP20"})
         return {"payment_id":d.id,"amount":str(d.amount),"status":d.status,"method":ck.method,"methods":methods}
 
 BSC_RPC_URL=os.getenv("BSC_RPC_URL","https://bsc-dataseed.binance.org").strip()
