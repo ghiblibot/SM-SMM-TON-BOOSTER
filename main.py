@@ -67,6 +67,7 @@ class PaymentConfig(Base):
  __tablename__="payment_configs"
  id:Mapped[int]=mapped_column(Integer,primary_key=True,autoincrement=True)
  method:Mapped[str]=mapped_column(String(20),unique=True)
+ display_name:Mapped[str]=mapped_column(String(40),default="")
  number:Mapped[str]=mapped_column(String(40),default="")
  account_name:Mapped[str]=mapped_column(String(120),default="")
  active:Mapped[bool]=mapped_column(Boolean,default=False)
@@ -91,7 +92,7 @@ class TelegramAccount(Base):
  phone_number:Mapped[str]=mapped_column(String(24),unique=True)
  created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now())
 class Steps(StatesGroup):
- qty=State(); target=State(); deposit=State(); category=State(); service=State(); deletecat=State(); min_deposit=State()
+ qty=State(); target=State(); deposit=State(); category=State(); service=State(); deletecat=State(); min_deposit=State(); payment_method=State(); payment_number=State()
 engine=None
 Session=None
 def keyboard(admin=False):
@@ -253,7 +254,7 @@ async def deposit_amount(m:Message,state:FSMContext):
  await m.answer(f"🧾 <b>DEPOSIT SUMMARY</b>\n━━━━━━━━━━━━━━━━━━━━\n👤 Telegram ID: <code>{m.from_user.id}</code>\n💰 Current Balance: <b>{current_balance:.2f} BDT</b>\n➕ Deposit Amount: <b>{amount_text} BDT</b>\n🆔 Payment ID: <code>#{row.id}</code>\n📌 Status: <b>Pending Payment</b>\n━━━━━━━━━━━━━━━━━━━━\n👇 নিচের <b>PAY NOW</b> বাটনে চাপ দিয়ে bKash অথবা Nagad নির্বাচন করুন। টাকা পাঠিয়ে Sender Number ও TrxID জমা দিন। Admin যাচাই করে Approve করলে Balance যোগ হবে।",parse_mode="HTML",reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="💳 PAY NOW",url=checkout_url)]]) if checkout_url else keyboard(m.from_user.id in ADMINS))
 async def admin(m:Message):
  if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
- await m.answer("🛠️ <b>SM SMM BOOSTER — Admin Panel</b>",parse_mode="HTML",reply_markup=inline([[("💳 Pending Deposits","adm:deposits"),("📦 Pending Orders","adm:orders")],[("➕ Add Category","adm:addcat"),("📂 Categories","adm:cats")],[("➕ Add Service","adm:addsvc"),("📋 Services","adm:svcs")],[("🗑️ Delete Category","adm:delcat")],[("💰 Minimum Deposit","adm:mindeposit")]]))
+ await m.answer("🛠️ <b>SM SMM BOOSTER — Admin Panel</b>",parse_mode="HTML",reply_markup=inline([[("💳 Pending Deposits","adm:deposits"),("📦 Pending Orders","adm:orders")],[("➕ Add Category","adm:addcat"),("📂 Categories","adm:cats")],[("➕ Add Service","adm:addsvc"),("📋 Services","adm:svcs")],[("🗑️ Delete Category","adm:delcat")],[("💰 Edit Deposit Settings","adm:editdeposit")]]))
 async def deposit_review(c:CallbackQuery):
  if c.from_user.id not in ADMINS: return await c.answer("Unauthorized",show_alert=True)
  action,raw=c.data.split(":",1); dep_id=int(raw)
@@ -331,6 +332,35 @@ async def admin_action(c:CallbackQuery,state:FSMContext):
   async with Session() as s: current=await get_min_deposit(s)
   await state.set_state(Steps.min_deposit)
   await c.message.answer(f"বর্তমান Minimum Deposit: {current:.2f} BDT\\nনতুন Minimum Deposit amount লিখুন। উদাহরণ: 150")
+ elif a=="editdeposit":
+  async with Session() as s:
+   minimum=await get_min_deposit(s); configs=(await s.scalars(select(PaymentConfig).order_by(PaymentConfig.id))).all()
+  rows=[[(f"💰 Minimum: {minimum:.2f} BDT","adm:mindeposit")]]
+  for x in configs: rows.append([(f"{'🟢' if x.active else '⚪'} {x.display_name or x.method} — {'ON' if x.active else 'OFF'}","adm:pm_toggle:"+x.method),(f"✏️ Number: {x.number or 'Not set'}","adm:pm_number:"+x.method)])
+  rows.append([("➕ Add Payment Method","adm:pm_add")])
+  await c.message.answer("💳 <b>Edit Deposit Settings</b>\\nMinimum Deposit, payment methods ও receiving number এখান থেকে পরিবর্তন করুন।",parse_mode="HTML",reply_markup=inline(rows))
+ elif a=="pm_toggle":
+  method=c.data.split(":",2)[2]
+  async with Session() as s:
+   x=await s.scalar(select(PaymentConfig).where(PaymentConfig.method==method))
+   if not x: await c.answer("Method not found",show_alert=True); return
+   if not x.active and not x.number: await c.answer("আগে receiving number সেট করুন",show_alert=True); return
+   x.active=not x.active; active=x.active; await s.commit()
+  await c.answer("Payment method "+("ON" if active else "OFF"))
+  async with Session() as s: minimum=await get_min_deposit(s); configs=(await s.scalars(select(PaymentConfig).order_by(PaymentConfig.id))).all()
+  rows=[[(f"💰 Minimum: {minimum:.2f} BDT","adm:mindeposit")]]
+  for x in configs: rows.append([(f"{'🟢' if x.active else '⚪'} {x.display_name or x.method} — {'ON' if x.active else 'OFF'}","adm:pm_toggle:"+x.method),(f"✏️ Number: {x.number or 'Not set'}","adm:pm_number:"+x.method)])
+  rows.append([("➕ Add Payment Method","adm:pm_add")])
+  await c.message.edit_reply_markup(reply_markup=inline(rows))
+ elif a=="pm_number":
+  method=c.data.split(":",2)[2]
+  async with Session() as s: x=await s.scalar(select(PaymentConfig).where(PaymentConfig.method==method))
+  if not x: await c.answer("Method not found",show_alert=True); return
+  await state.update_data(payment_method=method); await state.set_state(Steps.payment_number)
+  await c.message.answer(f"{x.display_name or method} এর নতুন receiving number লিখুন।")
+ elif a=="pm_add":
+  await state.set_state(Steps.payment_method)
+  await c.message.answer("নতুন payment method-এর নাম লিখুন। উদাহরণ: Rocket")
  await c.answer()
 async def set_min_deposit(m:Message,state:FSMContext):
  if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
@@ -346,6 +376,27 @@ async def set_min_deposit(m:Message,state:FSMContext):
   await s.commit()
  await state.clear()
  await m.answer(f"✅ Minimum Deposit আপডেট হয়েছে: {value:.2f} BDT")
+async def add_payment_method(m:Message,state:FSMContext):
+ if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
+ name=(m.text or "").strip(); slug="".join(ch.lower() for ch in name if ch.isalnum())
+ if not name or len(name)>40 or not slug or len(slug)>20: return await m.answer("১–৪০ অক্ষরের বৈধ method name দিন।")
+ async with Session() as s:
+  exists=await s.scalar(select(PaymentConfig).where(PaymentConfig.method==slug))
+  if exists: return await m.answer("এই payment method আগে থেকেই আছে।")
+  s.add(PaymentConfig(method=slug,display_name=name,number="",account_name="",active=False)); await s.commit()
+ await state.update_data(payment_method=slug); await state.set_state(Steps.payment_number)
+ await m.answer(f"{name} যোগ হয়েছে। এখন receiving number লিখুন।")
+async def set_payment_number(m:Message,state:FSMContext):
+ if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
+ data=await state.get_data(); method=data.get("payment_method")
+ number=(m.text or "").strip().replace(" ","").replace("-","")
+ if not number or len(number)>40: return await m.answer("সঠিক receiving number লিখুন।")
+ async with Session() as s:
+  x=await s.scalar(select(PaymentConfig).where(PaymentConfig.method==method))
+  if not x: await state.clear(); return await m.answer("Payment method পাওয়া যায়নি।")
+  x.number=number; x.active=True; await s.commit()
+ await state.clear()
+ await m.answer(f"✅ {x.display_name or x.method} receiving number আপডেট হয়েছে এবং method ON করা হয়েছে।")
 async def set_min_deposit_command(m:Message):
  if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
  try:
@@ -491,6 +542,7 @@ async def main():
   await c.execute(text("ALTER TABLE categories ADD COLUMN IF NOT EXISTS kind VARCHAR(24) NOT NULL DEFAULT 'smm'"))
   await c.execute(text("ALTER TABLE services ADD COLUMN IF NOT EXISTS pricing_type VARCHAR(20) NOT NULL DEFAULT 'per_1000'"))
   await c.execute(text("ALTER TABLE deposit_checkouts ADD COLUMN IF NOT EXISTS payment_type VARCHAR(20)"))
+  await c.execute(text("ALTER TABLE payment_configs ADD COLUMN IF NOT EXISTS display_name VARCHAR(40) NOT NULL DEFAULT ''"))
  async with Session() as s:
   topup=await s.scalar(select(Category).where(Category.name.in_(["🎮 FREE FIRE TOP-UP","FREE FIRE TOP-UP"])))
   if topup is None:
@@ -512,7 +564,7 @@ async def main():
  bot=Bot(TOKEN); dp=Dispatcher()
  dp.message.register(start,CommandStart()); dp.message.register(cancel,Command("cancel"))
  dp.message.register(rename_category,Command("renamecat")); dp.message.register(rename_service,Command("renameservice"))
- dp.message.register(set_price,Command("setprice")); dp.message.register(set_min_deposit_command,Command("setmindeposit")); dp.message.register(toggle_service,Command("toggleservice"))
+ dp.message.register(set_price,Command("setprice")); dp.message.register(set_min_deposit_command,Command("setmindeposit")); dp.message.register(add_payment_method,Steps.payment_method); dp.message.register(set_payment_number,Steps.payment_number); dp.message.register(toggle_service,Command("toggleservice"))
  dp.message.register(delete_service,Command("deleteservice"))
  dp.message.register(services,F.text.in_({"Service","🛒 NEW ORDER"})); dp.message.register(account,F.text.in_({"My Account","💸 MONEY"}))
  dp.message.register(deposit_start,F.text.in_({"Deposit","💰 DEPOSIT"})); dp.message.register(balance,F.text=="Balance")
