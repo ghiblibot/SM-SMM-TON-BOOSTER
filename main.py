@@ -1,6 +1,6 @@
 import asyncio, logging, os, secrets, re, unicodedata, json, urllib.request, urllib.parse, urllib.error
 from decimal import Decimal, InvalidOperation
-from datetime import datetime
+from datetime import datetime, timezone
 from urllib.parse import urlparse
 from sqlalchemy import text
 from aiogram import Bot, Dispatcher, F
@@ -95,6 +95,8 @@ class DepositCheckout(Base):
  crypto_usdt_amount:Mapped[Decimal|None]=mapped_column(Numeric(24,8),nullable=True)
  crypto_wallet_address:Mapped[str|None]=mapped_column(String(64),nullable=True)
  crypto_quote_block:Mapped[int|None]=mapped_column(BigInteger,nullable=True)
+ crypto_quoted_at:Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True)
+ crypto_expires_at:Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True)
  crypto_requested_bdt:Mapped[Decimal|None]=mapped_column(Numeric(14,2),nullable=True)
  crypto_received_usdt:Mapped[Decimal|None]=mapped_column(Numeric(24,8),nullable=True)
  crypto_proof_image:Mapped[str|None]=mapped_column(Text,nullable=True)
@@ -1082,6 +1084,8 @@ async def main():
   await c.execute(text("ALTER TABLE deposit_checkouts ADD COLUMN IF NOT EXISTS crypto_usdt_amount NUMERIC(24,8)"))
   await c.execute(text("ALTER TABLE deposit_checkouts ADD COLUMN IF NOT EXISTS crypto_wallet_address VARCHAR(64)"))
   await c.execute(text("ALTER TABLE deposit_checkouts ADD COLUMN IF NOT EXISTS crypto_quote_block BIGINT"))
+  await c.execute(text("ALTER TABLE deposit_checkouts ADD COLUMN IF NOT EXISTS crypto_quoted_at TIMESTAMPTZ"))
+  await c.execute(text("ALTER TABLE deposit_checkouts ADD COLUMN IF NOT EXISTS crypto_expires_at TIMESTAMPTZ"))
   await c.execute(text("ALTER TABLE deposit_checkouts ADD COLUMN IF NOT EXISTS crypto_requested_bdt NUMERIC(14,2)"))
   await c.execute(text("ALTER TABLE deposit_checkouts ADD COLUMN IF NOT EXISTS crypto_received_usdt NUMERIC(24,8)"))
   await c.execute(text("ALTER TABLE deposit_checkouts ADD COLUMN IF NOT EXISTS crypto_proof_image TEXT"))
