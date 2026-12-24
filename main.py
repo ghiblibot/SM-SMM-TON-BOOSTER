@@ -346,6 +346,19 @@ async def set_min_deposit(m:Message,state:FSMContext):
   await s.commit()
  await state.clear()
  await m.answer(f"✅ Minimum Deposit আপডেট হয়েছে: {value:.2f} BDT")
+async def set_min_deposit_command(m:Message):
+ if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
+ try:
+  value=Decimal(m.text.split(maxsplit=1)[1].strip())
+  if not value.is_finite() or value<1 or value>1000000 or value.as_tuple().exponent < -2: raise ValueError()
+ except Exception:
+  return await m.answer("ব্যবহার: /setmindeposit 150")
+ async with Session() as s:
+  setting=await s.get(SystemSetting,"min_deposit")
+  if setting is None: s.add(SystemSetting(key="min_deposit",value=str(value.quantize(Decimal("0.01")))))
+  else: setting.value=str(value.quantize(Decimal("0.01")))
+  await s.commit()
+ await m.answer(f"✅ Minimum Deposit আপডেট হয়েছে: {value:.2f} BDT")
 async def add_category(m:Message,state:FSMContext):
  name=(m.text or "").strip()
  if not name or len(name)>120: return await m.answer("Name must be 1–120 characters.")
@@ -499,7 +512,7 @@ async def main():
  bot=Bot(TOKEN); dp=Dispatcher()
  dp.message.register(start,CommandStart()); dp.message.register(cancel,Command("cancel"))
  dp.message.register(rename_category,Command("renamecat")); dp.message.register(rename_service,Command("renameservice"))
- dp.message.register(set_price,Command("setprice")); dp.message.register(toggle_service,Command("toggleservice"))
+ dp.message.register(set_price,Command("setprice")); dp.message.register(set_min_deposit_command,Command("setmindeposit")); dp.message.register(toggle_service,Command("toggleservice"))
  dp.message.register(delete_service,Command("deleteservice"))
  dp.message.register(services,F.text.in_({"Service","🛒 NEW ORDER"})); dp.message.register(account,F.text.in_({"My Account","💸 MONEY"}))
  dp.message.register(deposit_start,F.text.in_({"Deposit","💰 DEPOSIT"})); dp.message.register(balance,F.text=="Balance")
