@@ -237,7 +237,7 @@ async def main():
  if not TOKEN:
   log.warning("BOT_TOKEN not set. Waiting for token to be added in Render Environment.")
   while not os.getenv("BOT_TOKEN","").strip(): await asyncio.sleep(30)
-  return await main()
+  TOKEN=os.getenv("BOT_TOKEN","").strip()
  bot=Bot(TOKEN); dp=Dispatcher()
  dp.message.register(start,CommandStart()); dp.message.register(cancel,Command("cancel"))
  dp.message.register(rename_category,Command("renamecat")); dp.message.register(rename_service,Command("renameservice"))
