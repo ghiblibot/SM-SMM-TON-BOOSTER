@@ -191,7 +191,7 @@ async def order_service_text(m:Message,state:FSMContext):
  if await handle_order_menu(m,state): return
  name=(m.text or "").strip()
  data=await state.get_data()
- if name=="⬅ BACK TO CATEGORIES":
+ if name=="⬅️ BACK TO CATEGORIES":
   await state.clear(); return await services(m,state)
  async with Session() as s:
   v=await s.scalar(select(Service).where(Service.category_id==data.get("order_category_id"),Service.name==name,Service.active.is_(True)))
@@ -252,7 +252,7 @@ async def choose_service(c:CallbackQuery,state:FSMContext):
  await c.answer()
 async def quantity(m:Message,state:FSMContext):
  data=await state.get_data()
- if (m.text or "").strip()=="⬅ BACK":
+ if (m.text or "").strip()=="⬅️ BACK":
   cid=data.get("order_category_id")
   async with Session() as s: items=(await s.scalars(select(Service).where(Service.category_id==cid,Service.active.is_(True)).order_by(Service.id))).all()
   await state.set_state(Steps.order_service)
@@ -276,7 +276,7 @@ async def quantity(m:Message,state:FSMContext):
 async def target(m:Message,state:FSMContext):
  link=(m.text or "").strip()
  data=await state.get_data()
- if link=="⬅ BACK" and data.get("is_telegram_service"):
+ if link=="⬅️ BACK" and data.get("is_telegram_service"):
   async with Session() as s: v=await s.get(Service,data.get("service_id"))
   if not v or not v.active:
    await state.clear(); return await m.answer("Service unavailable.",reply_markup=keyboard(m.from_user.id in ADMINS))
@@ -790,10 +790,10 @@ async def main():
  dp.message.register(rename_category,Command("renamecat")); dp.message.register(rename_service,Command("renameservice"))
  dp.message.register(set_price,Command("setprice")); dp.message.register(set_min_deposit_command,Command("setmindeposit")); dp.message.register(add_payment_method,Steps.payment_method); dp.message.register(set_payment_number,Steps.payment_number); dp.message.register(toggle_service,Command("toggleservice"))
  dp.message.register(delete_service,Command("deleteservice"))
- dp.message.register(services,F.text.in_({"Service"," NEW ORDER"})); dp.message.register(order_category_text,Steps.order_category); dp.message.register(order_service_text,Steps.order_service); dp.message.register(account,F.text.in_({"My Account"," MONEY"}))
- dp.message.register(deposit_start,F.text.in_({"Deposit"," DEPOSIT"})); dp.message.register(balance,F.text=="Balance")
- dp.message.register(support,F.text.in_({"Support"," SUPPORT"})); dp.message.register(refer,F.text.in_({"Refer"," REFER & EARN"}))
- dp.message.register(orders,F.text.in_({"My Order"," MY ORDER"})); dp.message.register(price_info,F.text==" PRICE & INFO"); dp.message.register(admin,F.text=="Admin Panel")
+ dp.message.register(services,F.text.in_({"Service"," NEW ORDER","🛒 NEW ORDER"})); dp.message.register(order_category_text,Steps.order_category); dp.message.register(order_service_text,Steps.order_service); dp.message.register(account,F.text.in_({"My Account"," MONEY","💸 MONEY"}))
+ dp.message.register(deposit_start,F.text.in_({"Deposit"," DEPOSIT","💰 DEPOSIT"})); dp.message.register(balance,F.text=="Balance")
+ dp.message.register(support,F.text.in_({"Support"," SUPPORT","🎧 SUPPORT"})); dp.message.register(refer,F.text.in_({"Refer"," REFER & EARN","🧬 REFER & EARN"}))
+ dp.message.register(orders,F.text.in_({"My Order"," MY ORDER","📦 MY ORDER"})); dp.message.register(price_info,F.text.in_({" PRICE & INFO","🔔 PRICE & INFO"})); dp.message.register(admin,F.text=="Admin Panel")
  dp.callback_query.register(category,F.data.startswith("cat:") | F.data.startswith("group:")); dp.callback_query.register(choose_service,F.data.startswith("svc:"))
  dp.callback_query.register(admin_action,F.data.startswith("adm:")); dp.callback_query.register(select_service_category,F.data.startswith("svcaddcat:")); dp.callback_query.register(deposit_review,F.data.startswith("dapprove:") | F.data.startswith("dreject:")); dp.callback_query.register(order_confirm,F.data=="order:confirm"); dp.callback_query.register(order_cancel,F.data=="order:cancel"); dp.callback_query.register(order_status_action,F.data.startswith("orderstatus:"))
  dp.message.register(quantity,Steps.qty); dp.message.register(target,Steps.target); dp.message.register(deposit_amount,Steps.deposit)
