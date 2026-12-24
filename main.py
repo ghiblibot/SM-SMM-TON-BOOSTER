@@ -196,16 +196,22 @@ async def sync_smmrx_catalog():
  return len(rows),len(catmap)
 def clean_emoji(value):
  return str(value).replace("\\n", "\n")
+def has_emoji(value):
+ return any(ord(ch)>=0x1F000 or 0x2600<=ord(ch)<=0x27BF for ch in str(value))
 def ensure_message_emoji(value):
  value=clean_emoji(value)
- if re.search(r"[\\U0001F300-\\U0001FAFF\\U00002600-\\U000027BF]", value): return value
+ if has_emoji(value): return value
  return "💬 " + value
+def ensure_button_emoji(value):
+ value=clean_emoji(value)
+ if has_emoji(value): return value
+ return "📌 " + value
 def clean_markup(markup):
  if isinstance(markup, ReplyKeyboardMarkup):
-  rows=[[button.model_copy(update={"text":clean_emoji(button.text)}) for button in row] for row in markup.keyboard]
+  rows=[[button.model_copy(update={"text":ensure_button_emoji(button.text)}) for button in row] for row in markup.keyboard]
   return markup.model_copy(update={"keyboard":rows})
  if isinstance(markup, InlineKeyboardMarkup):
-  rows=[[button.model_copy(update={"text":clean_emoji(button.text)}) for button in row] for row in markup.inline_keyboard]
+  rows=[[button.model_copy(update={"text":ensure_button_emoji(button.text)}) for button in row] for row in markup.inline_keyboard]
   return markup.model_copy(update={"inline_keyboard":rows})
  return markup
 _original_message_answer=Message.answer
@@ -245,6 +251,7 @@ def order_back_keyboard():
  return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="⬅️ BACK",style="primary")]],resize_keyboard=True)
 async def handle_order_menu(m:Message,state:FSMContext):
  choice=(m.text or "").strip()
+ if choice.startswith("📌 "): choice=choice[2:].strip()
  if choice=="⬅️ MAIN MENU":
   await state.clear(); await m.answer("Main Menu",reply_markup=keyboard(m.from_user.id in ADMINS)); return True
  routes={"💸 MONEY":account,"💰 DEPOSIT":None,"🎧 SUPPORT":support,"🔔 PRICE & INFO":price_info,"🧬 REFER & EARN":None,"📦 MY ORDER":orders,"Admin Panel":admin}
@@ -287,6 +294,7 @@ async def services(m:Message,state:FSMContext):
 async def order_category_text(m:Message,state:FSMContext):
  if await handle_order_menu(m,state): return
  name=(m.text or "").strip()
+ if name.startswith("📌 "): name=name[2:].strip()
  async with Session() as s:
   cat=await s.scalar(select(Category).where(Category.name==name,Category.active.is_(True),Category.kind!="topup"))
   if not cat: return await m.answer("সঠিক ক্যাটাগরি নির্বাচন করুন।")
@@ -298,6 +306,7 @@ async def order_category_text(m:Message,state:FSMContext):
 async def order_service_text(m:Message,state:FSMContext):
  if await handle_order_menu(m,state): return
  name=(m.text or "").strip()
+ if name.startswith("📌 "): name=name[2:].strip()
  data=await state.get_data()
  if name=="⬅️ BACK TO CATEGORIES":
   await state.clear(); return await services(m,state)
@@ -1031,7 +1040,7 @@ async def main():
  dp.message.register(services,F.text.in_({"Service"," NEW ORDER","🛒 NEW ORDER"})); dp.message.register(order_category_text,Steps.order_category); dp.message.register(order_service_text,Steps.order_service); dp.message.register(account,F.text.in_({"My Account"," MONEY","💸 MONEY"}))
  dp.message.register(deposit_start,F.text.in_({"Deposit"," DEPOSIT","💰 DEPOSIT"})); dp.message.register(balance,F.text=="Balance")
  dp.message.register(support,F.text.in_({"Support"," SUPPORT","🎧 SUPPORT"})); dp.message.register(refer,F.text.in_({"Refer"," REFER & EARN","🧬 REFER & EARN"}))
- dp.message.register(orders,F.text.in_({"My Order"," MY ORDER","📦 MY ORDER"})); dp.message.register(price_info,F.text.in_({" PRICE & INFO","🔔 PRICE & INFO"})); dp.message.register(admin,F.text=="Admin Panel")
+ dp.message.register(orders,F.text.in_({"My Order"," MY ORDER","📦 MY ORDER"})); dp.message.register(price_info,F.text.in_({" PRICE & INFO","🔔 PRICE & INFO"})); dp.message.register(admin,F.text.in_({"Admin Panel","📌 Admin Panel"}))
  dp.callback_query.register(category,F.data.startswith("cat:") | F.data.startswith("group:")); dp.callback_query.register(choose_service,F.data.startswith("svc:"))
  dp.callback_query.register(admin_action,F.data.startswith("adm:")); dp.callback_query.register(select_service_category,F.data.startswith("svcaddcat:")); dp.callback_query.register(deposit_review,F.data.startswith("dapprove:") | F.data.startswith("dreject:")); dp.callback_query.register(order_confirm,F.data=="order:confirm"); dp.callback_query.register(order_cancel,F.data=="order:cancel"); dp.callback_query.register(order_status_action,F.data.startswith("orderstatus:"))
  dp.message.register(quantity,Steps.qty); dp.message.register(target,Steps.target); dp.message.register(deposit_amount,Steps.deposit)
