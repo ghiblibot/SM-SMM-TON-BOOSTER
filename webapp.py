@@ -45,7 +45,14 @@ async def catalog():
 
 @app.get("/api/admin/catalog",dependencies=[Depends(admin_auth)])
 async def admin_catalog():
-    return await catalog()
+    if Session is None: raise HTTPException(503,"Database is not configured")
+    async with Session() as s:
+        cats=(await s.scalars(select(Category).order_by(Category.id))).all()
+        result=[]
+        for cat in cats:
+            services=(await s.scalars(select(Service).where(Service.category_id==cat.id).order_by(Service.id))).all()
+            result.append({"id":cat.id,"name":cat.name,"active":cat.active,"services":[{"id":v.id,"name":v.name,"price_per_1000":str(v.price_per_1000),"active":v.active} for v in services]})
+    return {"brand":"SM SMM BOOSTER","categories":result}
 
 @app.post("/api/admin/categories",dependencies=[Depends(admin_auth)])
 async def add_category(payload:dict):
