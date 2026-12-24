@@ -84,57 +84,38 @@ async def admin_catalog():
             result.append({"id":cat.id,"name":cat.name,"active":cat.active,"services":[{"id":v.id,"name":v.name,"price_per_1000":str(v.price_per_1000),"active":v.active} for v in services]})
     return {"brand":"SM SMM BOOSTER","categories":result}
 
-@app.post("/api/admin/categories",dependencies=[Depends(admin_auth)])
-async def add_category(payload:dict):
-    name=str(payload.get("name","")).strip()
-    if not name or len(name)>120: raise HTTPException(400,"Category name must be 1–120 characters")
+@app.get("/api/admin/telegram-accounts",dependencies=[Depends(admin_auth)])
+async def list_telegram_accounts():
+    if Session is None: raise HTTPException(503,"Database is not configured")
+    from main import TelegramAccount
     async with Session() as s:
-        if await s.scalar(select(Category).where(Category.name==name)): raise HTTPException(409,"Category already exists")
-        row=Category(name=name,active=True); s.add(row); await s.commit(); await s.refresh(row)
-        return {"id":row.id,"name":row.name}
+        rows=(await s.scalars(select(TelegramAccount).order_by(TelegramAccount.id.desc()))).all()
+        return {"accounts":[{"id":x.id,"country_code":x.country_code,"phone_number":x.phone_number,"created_at":x.created_at.isoformat() if x.created_at else None} for x in rows]}
 
-@app.post("/api/admin/services",dependencies=[Depends(admin_auth)])
-async def add_service(payload:dict):
-    try:
-        cid=int(payload.get("category_id")); name=str(payload.get("name","")).strip(); price=Decimal(str(payload.get("price_per_1000")))
-        if not name or len(name)>160 or not price.is_finite() or price<0: raise ValueError()
-    except (ValueError,TypeError,InvalidOperation):
-        raise HTTPException(400,"Send category_id, service name and a valid non-negative price_per_1000")
+@app.post("/api/admin/telegram-accounts",dependencies=[Depends(admin_auth)])
+async def add_telegram_account(payload:dict):
+    from main import TelegramAccount
+    country=str(payload.get("country_code","")).strip()
+    phone=str(payload.get("phone_number","")).strip().replace(" ","").replace("-","")
+    if not country.startswith("+") or not country[1:].isdigit() or len(country)>8:
+        raise HTTPException(400,"Country code must look like +880")
+    if not phone.isdigit() or not 6<=len(phone)<=18:
+        raise HTTPException(400,"Enter a valid phone number without country code")
+    normalized=country+phone
     async with Session() as s:
-        cat=await s.get(Category,cid)
-        if not cat: raise HTTPException(404,"Category not found")
-        row=Service(category_id=cid,name=name,price_per_1000=price,active=True); s.add(row); await s.commit(); await s.refresh(row)
-        return {"id":row.id,"category_id":cid,"name":row.name,"price_per_1000":str(row.price_per_1000)}
+        if await s.scalar(select(TelegramAccount).where(TelegramAccount.phone_number==normalized)):
+            raise HTTPException(409,"This Telegram number is already listed")
+        row=TelegramAccount(country_code=country,phone_number=normalized)
+        s.add(row); await s.commit(); await s.refresh(row)
+        return {"id":row.id,"country_code":row.country_code,"phone_number":row.phone_number}
 
-@app.patch("/api/admin/categories/{category_id}",dependencies=[Depends(admin_auth)])
-async def update_category(category_id:int,payload:dict):
+@app.delete("/api/admin/telegram-accounts/{account_id}",dependencies=[Depends(admin_auth)])
+async def delete_telegram_account(account_id:int):
+    from main import TelegramAccount
     async with Session() as s:
-        row=await s.get(Category,category_id)
-        if not row: raise HTTPException(404,"Category not found")
-        if "name" in payload:
-            name=str(payload["name"]).strip()
-            if not name or len(name)>120: raise HTTPException(400,"Invalid category name")
-            row.name=name
-        if "active" in payload: row.active=bool(payload["active"])
-        await s.commit()
-        return {"ok":True}
-
-@app.patch("/api/admin/services/{service_id}",dependencies=[Depends(admin_auth)])
-async def update_service(service_id:int,payload:dict):
-    async with Session() as s:
-        row=await s.get(Service,service_id)
-        if not row: raise HTTPException(404,"Service not found")
-        if "name" in payload:
-            name=str(payload["name"]).strip()
-            if not name or len(name)>160: raise HTTPException(400,"Invalid service name")
-            row.name=name
-        if "price_per_1000" in payload:
-            try: price=Decimal(str(payload["price_per_1000"]))
-            except InvalidOperation: raise HTTPException(400,"Invalid price")
-            if not price.is_finite() or price<0: raise HTTPException(400,"Invalid price")
-            row.price_per_1000=price
-        if "active" in payload: row.active=bool(payload["active"])
-        await s.commit()
+        row=await s.get(TelegramAccount,account_id)
+        if not row: raise HTTPException(404,"Account not found")
+        await s.delete(row); await s.commit()
         return {"ok":True}
 
 @app.get("/",include_in_schema=False)
