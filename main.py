@@ -112,7 +112,7 @@ class TelegramAccount(Base):
  phone_number:Mapped[str]=mapped_column(String(24),unique=True)
  created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now())
 class Steps(StatesGroup):
- qty=State(); target=State(); deposit=State(); category=State(); service=State(); deletecat=State(); min_deposit=State(); payment_method=State(); payment_number=State(); service_name=State(); service_price=State(); edit_service_name=State(); edit_service_price=State(); order_category=State(); order_service=State(); add_server=State(); provider_url=State(); provider_key=State(); provider_markup=State()
+ qty=State(); target=State(); deposit=State(); category=State(); service=State(); deletecat=State(); min_deposit=State(); payment_method=State(); payment_number=State(); service_name=State(); service_price=State(); edit_service_name=State(); edit_service_price=State(); order_category=State(); order_service=State(); add_server=State(); provider_url=State(); provider_key=State(); provider_markup=State(); referral_percent=State()
 engine=None
 Session=None
 async def provider_request(api_url, api_key, params):
@@ -590,7 +590,7 @@ async def deposit_amount(m:Message,state:FSMContext):
  await m.answer(f" <b>DEPOSIT SUMMARY</b>\n━━━━━━━━━━━━━━━━━━━━\n Telegram ID: <code>{m.from_user.id}</code>\n Current Balance: <b>{current_balance:.2f} BDT</b>\n Deposit Amount: <b>{amount_text} BDT</b>\n Payment ID: <code>#{row.id}</code>\n Status: <b>Pending Payment</b>\n━━━━━━━━━━━━━━━━━━━━\n নিচের <b>PAY NOW</b> বাটনে চাপ দিয়ে Admin Panel থেকে চালু রাখা যেকোনো Payment Method নির্বাচন করুন। টাকা পাঠিয়ে Sender Number ও TrxID জমা দিন। Admin যাচাই করে Approve করলে Balance যোগ হবে।",parse_mode="HTML",reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=" PAY NOW",url=checkout_url,style="success")]]) if checkout_url else keyboard(m.from_user.id in ADMINS))
 async def admin(m:Message):
  if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
- await m.answer(" <b>SM SMM BOOSTER — Admin Panel</b>",parse_mode="HTML",reply_markup=inline([[(" Pending Deposits","adm:deposits"),(" Pending Orders","adm:orders")],[(" SMMRX API Setup","adm:provider"),(" Sync Catalog","adm:sync")],[(" Markup +2/1K","adm:markup"),(" Provider Status","adm:servers")],[(" Edit Deposit Settings","adm:editdeposit")]]))
+ await m.answer(" <b>SM SMM BOOSTER — Admin Panel</b>",parse_mode="HTML",reply_markup=inline([[(" Pending Deposits","adm:deposits"),(" Pending Orders","adm:orders")],[(" SMMRX API Setup","adm:provider"),(" Sync Catalog","adm:sync")],[(" Markup +2/1K","adm:markup"),(" Provider Status","adm:servers")],[(" Edit Deposit Settings","adm:editdeposit")],[(" Referral Bonus %","adm:referral")]]))
 async def deposit_review(c:CallbackQuery):
  if c.from_user.id not in ADMINS: return await c.answer("Unauthorized",show_alert=True)
  action,raw=c.data.split(":",1); dep_id=int(raw)
@@ -610,7 +610,9 @@ async def deposit_review(c:CallbackQuery):
    if u.referred_by:
     parent=await s.get(User,u.referred_by)
     if parent:
-     reward=(Decimal(d.amount)*Decimal("0.05")).quantize(Decimal("0.01"))
+     setting=await s.get(SystemSetting,"referral_percent")
+     referral_percent=Decimal(setting.value) if setting and setting.value else Decimal("5")
+     reward=(Decimal(d.amount)*referral_percent/Decimal("100")).quantize(Decimal("0.01"))
      parent.balance=Decimal(parent.balance or 0)+reward
      parent.referral_rewards=Decimal(parent.referral_rewards or 0)+reward
      referral_notice=(parent.id,reward,d.id,d.user_id)
@@ -661,7 +663,13 @@ async def order_status_action(c:CallbackQuery):
 async def admin_action(c:CallbackQuery,state:FSMContext):
  if c.from_user.id not in ADMINS: return await c.answer("Unauthorized",show_alert=True)
  a=c.data.split(":")[1]
- if a=="orders":
+ if a=="referral":
+  async with Session() as s:
+   setting=await s.get(SystemSetting,"referral_percent")
+   current=Decimal(setting.value) if setting and setting.value else Decimal("5")
+  await state.set_state(Steps.referral_percent)
+  await c.message.answer(f"বর্তমান Referral Bonus: {current}%\nনতুন percentage লিখুন (0–100)। উদাহরণ: 7.5")
+ elif a=="orders":
   async with Session() as s: xs=(await s.scalars(select(Order).where(Order.status.in_(["pending_manual","processing"])).order_by(Order.id))).all()
   if not xs: await c.message.answer(" No open orders.")
   for o in xs:
@@ -791,7 +799,20 @@ async def provider_markup_input(m:Message,state:FSMContext):
   else: x.value=str(val)
   await s.commit()
  await state.clear(); await m.answer(f"Markup set: {val} BDT per 1K. পরের Sync-এ প্রযোজ্য হবে।")
-async def add_provider_server(m:Message,state:FSMContext):
+async def referral_percent_input(m:Message,state:FSMContext):
+  if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
+  try:
+   val=Decimal((m.text or "").strip().replace("%",""))
+   if not val.is_finite() or val<0 or val>100 or val.as_tuple().exponent < -2: raise ValueError()
+  except Exception: return await m.answer("সঠিক percentage লিখুন (0–100), যেমন 5 বা 7.5")
+  async with Session() as s:
+   setting=await s.get(SystemSetting,"referral_percent")
+   if setting is None: s.add(SystemSetting(key="referral_percent",value=str(val)))
+   else: setting.value=str(val)
+   await s.commit()
+  await state.clear()
+  await m.answer(f"Referral Bonus আপডেট হয়েছে: {val}%\nএখন থেকে নতুন approved deposit-এ এই হার প্রযোজ্য হবে।")
+ async def add_provider_server(m:Message,state:FSMContext):
  if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
  name=(m.text or "").strip()
  if not name or len(name)>100: return await m.answer("Server name 1–100 characters-এর মধ্যে লিখুন।")
@@ -1000,8 +1021,10 @@ async def refer(m:Message,bot:Bot):
    u=await ensure_user(s,m.from_user); await s.commit()
   count=await s.scalar(select(func.count()).select_from(User).where(User.referred_by==m.from_user.id))
   rewards=Decimal(u.referral_rewards or 0)
+  setting=await s.get(SystemSetting,"referral_percent")
+  referral_percent=Decimal(setting.value) if setting and setting.value else Decimal("5")
  link=f"https://t.me/{me.username}?start={m.from_user.id}"
- await m.answer(f" <b>REFER & EARN</b>\n━━━━━━━━━━━━━━━━━━━━\n Reward: <b>5%</b> of each referred user's verified successful deposit.\n Total Referrals: <b>{count or 0}</b>\n Total Referral Rewards: <b>{rewards:.2f} BDT</b>\n Referral Auto-Credit: <b>ON</b>\n\nYour referral link:\n<code>{link}</code>\n\nReferral reward is credited only after Admin approves the referred user's deposit.",parse_mode="HTML")
+ await m.answer(f" <b>REFER & EARN</b>\n━━━━━━━━━━━━━━━━━━━━\n Reward: <b>{referral_percent}%</b> of each referred user's verified successful deposit.\n Total Referrals: <b>{count or 0}</b>\n Total Referral Rewards: <b>{rewards:.2f} BDT</b>\n Referral Auto-Credit: <b>ON</b>\n\nYour referral link:\n<code>{link}</code>\n\nReferral reward is credited only after Admin approves the referred user's deposit.",parse_mode="HTML")
 async def cancel(m:Message,state:FSMContext):
  await state.clear(); await m.answer("Cancelled.",reply_markup=keyboard(m.from_user.id in ADMINS))
 async def health_server():
@@ -1129,7 +1152,7 @@ async def main():
  dp.callback_query.register(category,F.data.startswith("cat:") | F.data.startswith("group:")); dp.callback_query.register(choose_service,F.data.startswith("svc:"))
  dp.callback_query.register(admin_action,F.data.startswith("adm:")); dp.callback_query.register(select_service_category,F.data.startswith("svcaddcat:")); dp.callback_query.register(deposit_review,F.data.startswith("dapprove:") | F.data.startswith("dreject:")); dp.callback_query.register(order_confirm,F.data=="order:confirm"); dp.callback_query.register(order_cancel,F.data=="order:cancel"); dp.callback_query.register(order_status_action,F.data.startswith("orderstatus:")); dp.callback_query.register(history_page,F.data.startswith("history:"))
  dp.message.register(quantity,Steps.qty); dp.message.register(target,Steps.target); dp.message.register(deposit_amount,Steps.deposit)
- dp.message.register(add_category,Steps.category); dp.message.register(add_provider_server,Steps.add_server); dp.message.register(provider_url_input,Steps.provider_url); dp.message.register(provider_key_input,Steps.provider_key); dp.message.register(provider_markup_input,Steps.provider_markup); dp.message.register(service_name,Steps.service_name); dp.message.register(service_price,Steps.service_price); dp.message.register(edit_service_name,Steps.edit_service_name); dp.message.register(edit_service_price,Steps.edit_service_price); dp.message.register(add_service,Steps.service); dp.message.register(delete_category,Steps.deletecat); dp.message.register(set_min_deposit,Steps.min_deposit); dp.message.register(add_payment_method,Steps.payment_method); dp.message.register(set_payment_number,Steps.payment_number)
+ dp.message.register(add_category,Steps.category); dp.message.register(add_provider_server,Steps.add_server); dp.message.register(provider_url_input,Steps.provider_url); dp.message.register(provider_key_input,Steps.provider_key); dp.message.register(provider_markup_input,Steps.provider_markup); dp.message.register(referral_percent_input,Steps.referral_percent); dp.message.register(service_name,Steps.service_name); dp.message.register(service_price,Steps.service_price); dp.message.register(edit_service_name,Steps.edit_service_name); dp.message.register(edit_service_price,Steps.edit_service_price); dp.message.register(add_service,Steps.service); dp.message.register(delete_category,Steps.deletecat); dp.message.register(set_min_deposit,Steps.min_deposit); dp.message.register(add_payment_method,Steps.payment_method); dp.message.register(set_payment_number,Steps.payment_number)
  import uvicorn
  from fastapi import Request, HTTPException
  from webapp import app as website_app, crypto_deposit_poller
