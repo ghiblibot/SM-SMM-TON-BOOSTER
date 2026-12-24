@@ -95,12 +95,23 @@ class Steps(StatesGroup):
  qty=State(); target=State(); deposit=State(); category=State(); service=State(); deletecat=State(); min_deposit=State(); payment_method=State(); payment_number=State(); service_name=State(); service_price=State(); edit_service_name=State(); edit_service_price=State(); order_category=State(); order_service=State()
 engine=None
 Session=None
+def styled_reply_rows(rows):
+ styles=("danger","primary","success")
+ index=0
+ result=[]
+ for row in rows:
+  styled=[]
+  for button in row:
+   styled.append(KeyboardButton(text=button.text,style=styles[index%3]))
+   index+=1
+  result.append(styled)
+ return result
 def keyboard(admin=False):
  rows=[[KeyboardButton(text="🛒 NEW ORDER"),KeyboardButton(text="💸 MONEY")],[KeyboardButton(text="💰 DEPOSIT"),KeyboardButton(text="🎧 SUPPORT")],[KeyboardButton(text="🔔 PRICE & INFO"),KeyboardButton(text="🧬 REFER & EARN")],[KeyboardButton(text="📦 MY ORDER")]]
  if admin: rows.append([KeyboardButton(text="Admin Panel")])
- return ReplyKeyboardMarkup(keyboard=rows,resize_keyboard=True)
+ return ReplyKeyboardMarkup(keyboard=styled_reply_rows(rows),resize_keyboard=True)
 def order_keyboard(option_rows,admin=False):
- return ReplyKeyboardMarkup(keyboard=option_rows+keyboard(admin).keyboard,resize_keyboard=True)
+ return ReplyKeyboardMarkup(keyboard=styled_reply_rows(option_rows+keyboard(admin).keyboard),resize_keyboard=True)
 async def handle_order_menu(m:Message,state:FSMContext):
  choice=(m.text or "").strip()
  if choice=="⬅️ MAIN MENU":
@@ -116,7 +127,16 @@ async def handle_order_menu(m:Message,state:FSMContext):
  else: await routes[choice](m)
  return True
 def inline(rows):
- return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t,callback_data=d) for t,d in row] for row in rows])
+ styles=("danger","primary","success")
+ index=0
+ result=[]
+ for row in rows:
+  styled=[]
+  for t,d in row:
+   styled.append(InlineKeyboardButton(text=t,callback_data=d,style=styles[index%3]))
+   index+=1
+  result.append(styled)
+ return InlineKeyboardMarkup(inline_keyboard=result)
 async def ensure_user(s,tg,ref=None):
  u=await s.get(User,tg.id)
  if u is None:
@@ -309,7 +329,7 @@ async def deposit_amount(m:Message,state:FSMContext):
  async with Session() as s:
   u=await s.get(User,m.from_user.id)
   current_balance=Decimal(u.balance or 0) if u else Decimal("0")
- await m.answer(f"🧾 <b>DEPOSIT SUMMARY</b>\n━━━━━━━━━━━━━━━━━━━━\n👤 Telegram ID: <code>{m.from_user.id}</code>\n💰 Current Balance: <b>{current_balance:.2f} BDT</b>\n➕ Deposit Amount: <b>{amount_text} BDT</b>\n🆔 Payment ID: <code>#{row.id}</code>\n📌 Status: <b>Pending Payment</b>\n━━━━━━━━━━━━━━━━━━━━\n👇 নিচের <b>PAY NOW</b> বাটনে চাপ দিয়ে Admin Panel থেকে চালু রাখা যেকোনো Payment Method নির্বাচন করুন। টাকা পাঠিয়ে Sender Number ও TrxID জমা দিন। Admin যাচাই করে Approve করলে Balance যোগ হবে।",parse_mode="HTML",reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="💳 PAY NOW",url=checkout_url)]]) if checkout_url else keyboard(m.from_user.id in ADMINS))
+ await m.answer(f"🧾 <b>DEPOSIT SUMMARY</b>\n━━━━━━━━━━━━━━━━━━━━\n👤 Telegram ID: <code>{m.from_user.id}</code>\n💰 Current Balance: <b>{current_balance:.2f} BDT</b>\n➕ Deposit Amount: <b>{amount_text} BDT</b>\n🆔 Payment ID: <code>#{row.id}</code>\n📌 Status: <b>Pending Payment</b>\n━━━━━━━━━━━━━━━━━━━━\n👇 নিচের <b>PAY NOW</b> বাটনে চাপ দিয়ে Admin Panel থেকে চালু রাখা যেকোনো Payment Method নির্বাচন করুন। টাকা পাঠিয়ে Sender Number ও TrxID জমা দিন। Admin যাচাই করে Approve করলে Balance যোগ হবে।",parse_mode="HTML",reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="💳 PAY NOW",url=checkout_url,style="success")]]) if checkout_url else keyboard(m.from_user.id in ADMINS))
 async def admin(m:Message):
  if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
  await m.answer("🛠️ <b>SM SMM BOOSTER — Admin Panel</b>",parse_mode="HTML",reply_markup=inline([[("💳 Pending Deposits","adm:deposits"),("📦 Pending Orders","adm:orders")],[("➕ Add Category","adm:addcat"),("📂 Categories","adm:cats")],[("➕ Add Service","adm:addsvc"),("📋 Services","adm:svcs")],[("🗑️ Delete Category","adm:delcat")],[("💰 Edit Deposit Settings","adm:editdeposit")]]))
@@ -625,7 +645,7 @@ async def delete_service(m:Message):
  await m.answer("Service deleted.")
 async def support(m:Message):
  if SUPPORT:
-  await m.answer(f"🎧 Customer Support\n━━━━━━━━━━━━━━━━━━━━\nPayment, order বা account সংক্রান্ত সমস্যায় Support Team-এর সাথে যোগাযোগ করুন।\n\n👤 @{SUPPORT}",reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Open Support Chat",url=f"https://t.me/{SUPPORT}")]]))
+  await m.answer(f"🎧 Customer Support\n━━━━━━━━━━━━━━━━━━━━\nPayment, order বা account সংক্রান্ত সমস্যায় Support Team-এর সাথে যোগাযোগ করুন।\n\n👤 @{SUPPORT}",reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Open Support Chat",url=f"https://t.me/{SUPPORT}",style="primary")]]))
  else:
   await m.answer("Support contact not configured.")
 async def refer(m:Message,bot:Bot):
