@@ -215,7 +215,10 @@ async def deposit_amount(m:Message,state:FSMContext):
  amount_text=f"{a.quantize(Decimal('0.01')):.2f}"
  base=os.getenv("PUBLIC_BASE_URL","").rstrip("/")
  checkout_url=f"{base}/checkout/{checkout.token}" if base else ""
- await m.answer(f"🧾 <b>Deposit Request Created</b>\n━━━━━━━━━━━━━━━━━━━━\n🆔 Payment ID: <code>#{row.id}</code>\n💰 Amount: <b>{amount_text} BDT</b>\n\n👇 নিচের PAY NOW বাটনে চাপুন।\nটাকা পাঠানোর পর TrxID জমা দিন। Admin যাচাই করে Approve করলে ব্যালেন্স যোগ হবে।",parse_mode="HTML",reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="💳 PAY NOW",url=checkout_url)]]) if checkout_url else keyboard(m.from_user.id in ADMINS))
+ async with Session() as s:
+  u=await s.get(User,m.from_user.id)
+  current_balance=Decimal(u.balance or 0) if u else Decimal("0")
+ await m.answer(f"🧾 <b>DEPOSIT SUMMARY</b>\n━━━━━━━━━━━━━━━━━━━━\n👤 Telegram ID: <code>{m.from_user.id}</code>\n💰 Current Balance: <b>{current_balance:.2f} BDT</b>\n➕ Deposit Amount: <b>{amount_text} BDT</b>\n🆔 Payment ID: <code>#{row.id}</code>\n📌 Status: <b>Pending Payment</b>\n━━━━━━━━━━━━━━━━━━━━\n👇 নিচের <b>PAY NOW</b> বাটনে চাপ দিয়ে bKash অথবা Nagad নির্বাচন করুন। টাকা পাঠিয়ে Sender Number ও TrxID জমা দিন। Admin যাচাই করে Approve করলে Balance যোগ হবে।",parse_mode="HTML",reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="💳 PAY NOW",url=checkout_url)]]) if checkout_url else keyboard(m.from_user.id in ADMINS))
 async def admin(m:Message):
  if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
  await m.answer("🛠️ <b>SM SMM BOOSTER — Admin Panel</b>",parse_mode="HTML",reply_markup=inline([[("💳 Pending Deposits","adm:deposits"),("📦 Pending Orders","adm:orders")],[("➕ Add Category","adm:addcat"),("📂 Categories","adm:cats")],[("➕ Add Service","adm:addsvc"),("📋 Services","adm:svcs")],[("🗑️ Delete Category","adm:delcat")]]))
