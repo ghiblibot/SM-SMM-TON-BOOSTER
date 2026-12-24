@@ -772,14 +772,8 @@ async def main():
   await c.execute(text("ALTER TABLE deposit_checkouts ADD COLUMN IF NOT EXISTS payment_type VARCHAR(20)"))
   await c.execute(text("ALTER TABLE payment_configs ADD COLUMN IF NOT EXISTS display_name VARCHAR(40) NOT NULL DEFAULT ''"))
  async with Session() as s:
-  # Replace the old visible SMM categories with the user's new category set.
-  new_category_names=[
-   "🐽 NEW Service Fast",
-   "💎 Facebook Service",
-   "✈️ Telegram Service",
-   "🪪 Instagram Service",
-   "🔥 TikTok Service",
-  ]
+  # Keep one unified category inside NEW ORDER; disable previous categories without deleting history.
+  new_category_names=["🐽 NEW Service Fast"]
   existing=(await s.scalars(select(Category))).all()
   for cat in existing:
    cat.name=clean_emoji(cat.name).strip()[:120]
@@ -788,12 +782,10 @@ async def main():
   for item in all_services:
    item.name=clean_emoji(item.name).strip()[:160]
   for cat in existing:
-   if cat.kind=="topup" or "top-up" in cat.name.lower() or "top up" in cat.name.lower():
+   if cat.name not in new_category_names:
     cat.active=False
     old_services=(await s.scalars(select(Service).where(Service.category_id==cat.id))).all()
     for item in old_services: item.active=False
-   elif cat.name not in new_category_names:
-    cat.active=False
   for name in new_category_names:
    cat=await s.scalar(select(Category).where(Category.name==name))
    if cat is None:
