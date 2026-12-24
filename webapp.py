@@ -161,17 +161,18 @@ async def usdt_quote(token:str):
         base_amount=(requested/rate).quantize(Decimal("0.000001"),rounding=ROUND_DOWN)
         if base_amount < Decimal("0.100000"):
             raise HTTPException(400,"USDT-এর সর্বনিম্ন ডিপোজিট 0.10 USDT (10 cents)।")
+        fee_usdt=Decimal("0.100000") if requested > Decimal("200") else Decimal("0.000000")
         now=datetime.now(timezone.utc); expires=now+timedelta(minutes=10)
         active=(await s.scalars(select(DepositCheckout.crypto_usdt_amount).where(DepositCheckout.method=="usdt",DepositCheckout.status.in_(["quoted","pending_review"]),DepositCheckout.crypto_expires_at>now))).all()
         occupied={Decimal(v) for v in active if v is not None}
-        amount=base_amount
+        amount=base_amount+fee_usdt
         for _ in range(10000):
             if amount not in occupied: break
             amount+=Decimal("0.000001")
         else: raise HTTPException(503,"এই মুহূর্তে unique USDT amount তৈরি করা যাচ্ছে না।")
         ck.method="usdt"; ck.crypto_rate=rate; ck.crypto_usdt_amount=amount; ck.crypto_wallet_address=wallet; ck.crypto_requested_bdt=requested; ck.crypto_quote_block=int(quote_block,16); ck.crypto_quoted_at=now; ck.crypto_expires_at=expires; ck.status="quoted"
         await s.commit()
-        return {"network":"BEP20","requested_bdt":str(requested),"usd_bdt_rate":str(rate),"usdt_amount":str(amount),"wallet_address":wallet,"expires_at":expires.isoformat(),"valid_for_seconds":600,"warning":"শুধু BNB Smart Chain (BEP20) নেটওয়ার্কে USDT পাঠাবেন।"}
+        return {"network":"BEP20","requested_bdt":str(requested),"usd_bdt_rate":str(rate),"fee_usdt":str(fee_usdt),"usdt_amount":str(amount),"wallet_address":wallet,"expires_at":expires.isoformat(),"valid_for_seconds":600,"warning":"শুধু BNB Smart Chain (BEP20) নেটওয়ার্কে USDT পাঠাবেন।"}
 
 @app.post("/api/checkout/{token}/usdt-submit")
 async def usdt_submit(token:str,payload:dict):
