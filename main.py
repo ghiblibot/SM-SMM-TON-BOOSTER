@@ -196,6 +196,10 @@ async def sync_smmrx_catalog():
  return len(rows),len(catmap)
 def clean_emoji(value):
  return str(value).replace("\\n", "\n")
+def ensure_message_emoji(value):
+ value=clean_emoji(value)
+ if re.search(r"[\\U0001F300-\\U0001FAFF\\U00002600-\\U000027BF]", value): return value
+ return "💬 " + value
 def clean_markup(markup):
  if isinstance(markup, ReplyKeyboardMarkup):
   rows=[[button.model_copy(update={"text":clean_emoji(button.text)}) for button in row] for row in markup.keyboard]
@@ -207,12 +211,17 @@ def clean_markup(markup):
 _original_message_answer=Message.answer
 async def _clean_message_answer(self, text, **kwargs):
  kwargs["reply_markup"]=clean_markup(kwargs.get("reply_markup"))
- return await _original_message_answer(self, clean_emoji(text), **kwargs)
+ return await _original_message_answer(self, ensure_message_emoji(text), **kwargs)
 Message.answer=_clean_message_answer
+_original_message_edit_text=Message.edit_text
+async def _clean_message_edit_text(self, text, **kwargs):
+ kwargs["reply_markup"]=clean_markup(kwargs.get("reply_markup"))
+ return await _original_message_edit_text(self, ensure_message_emoji(text), **kwargs)
+Message.edit_text=_clean_message_edit_text
 _original_bot_send_message=Bot.send_message
 async def _clean_bot_send_message(self, chat_id, text, **kwargs):
  kwargs["reply_markup"]=clean_markup(kwargs.get("reply_markup"))
- return await _original_bot_send_message(self, chat_id, clean_emoji(text), **kwargs)
+ return await _original_bot_send_message(self, chat_id, ensure_message_emoji(text), **kwargs)
 Bot.send_message=_clean_bot_send_message
 def styled_reply_rows(rows):
  styles=("danger","primary","success")
@@ -500,6 +509,7 @@ async def admin(m:Message):
 async def deposit_review(c:CallbackQuery):
  if c.from_user.id not in ADMINS: return await c.answer("Unauthorized",show_alert=True)
  action,raw=c.data.split(":",1); dep_id=int(raw)
+ referral_notice=None
  async with Session() as s:
   d=await s.scalar(select(Deposit).where(Deposit.id==dep_id).with_for_update())
   if not d: await c.answer("Deposit not found",show_alert=True); return
@@ -514,11 +524,23 @@ async def deposit_review(c:CallbackQuery):
      reward=(Decimal(d.amount)*Decimal("0.05")).quantize(Decimal("0.01"))
      parent.balance=Decimal(parent.balance or 0)+reward
      parent.referral_rewards=Decimal(parent.referral_rewards or 0)+reward
+     referral_notice=(parent.id,reward,d.id,d.user_id)
   else: d.status="rejected"
   await s.commit(); user_id=d.user_id; amount=d.amount; status=d.status
  await c.message.edit_text(f"Deposit #{dep_id} — {status.upper()} · {amount} BDT")
- try: await c.bot.send_message(user_id,f"{'' if status=='approved' else ''} Deposit #{dep_id} {status.upper()}\nAmount: {amount} BDT" + ("\nBalance updated." if status=="approved" else ""))
+ try:
+  if status=="approved":
+   await c.bot.send_message(user_id,f"✅ Deposit Confirmed!\\n🧾 Deposit ID: #{dep_id}\\n💰 Amount: {amount} BDT\\n🎉 আপনার Balance-এ টাকা যোগ হয়েছে।")
+  else:
+   await c.bot.send_message(user_id,f"❌ Deposit Rejected\\n🧾 Deposit ID: #{dep_id}\\n💰 Amount: {amount} BDT\\n📩 প্রয়োজনে Support-এ যোগাযোগ করুন।")
  except Exception: pass
+ if referral_notice:
+  parent_id,reward,approved_dep_id,referred_user_id=referral_notice
+  try: await c.bot.send_message(parent_id,f"🎉 Referral Commission Added!\\n👤 আপনার রেফার করা User: {referred_user_id}\\n🧾 Deposit ID: #{approved_dep_id}\\n💸 কমিশন: +{reward:.2f} BDT\\n💰 কমিশন আপনার Balance-এ যোগ হয়েছে।")
+  except Exception: pass
+ for aid in ADMINS:
+  try: await c.bot.send_message(aid,f"{'✅ Deposit Approved' if status=='approved' else '❌ Deposit Rejected'}\\n🧾 Deposit ID: #{dep_id}\\n👤 User: {user_id}\\n💰 Amount: {amount} BDT")
+  except Exception: pass
  await c.answer("Done")
 async def order_status_action(c:CallbackQuery):
  if c.from_user.id not in ADMINS: return await c.answer("Unauthorized",show_alert=True)
