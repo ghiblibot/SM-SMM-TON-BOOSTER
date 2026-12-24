@@ -1,17 +1,20 @@
 import os
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_DOWN
+from datetime import datetime, timezone, timedelta
+import base64, re, json, urllib.request, asyncio
 from pathlib import Path
 from fastapi import FastAPI, Depends, HTTPException, status
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from aiogram import Bot
-from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
-from sqlalchemy import select
+from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, BufferedInputFile
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
-import secrets
+import secrets, logging
+log=logging.getLogger('sm-smm-booster-web')
 
-from main import Category, Service, Deposit, DepositCheckout, PaymentConfig
+from main import Category, Service, Deposit, DepositCheckout, PaymentConfig, SystemSetting, User
 
 app = FastAPI(title="SM SMM BOOSTER")
 security = HTTPBasic()
@@ -81,7 +84,182 @@ async def checkout_info(token:str):
         d=await s.get(Deposit,ck.deposit_id)
         if not d: raise HTTPException(404,"Deposit not found")
         configs=(await s.scalars(select(PaymentConfig).where(PaymentConfig.active.is_(True)))).all()
-        return {"payment_id":d.id,"amount":str(d.amount),"status":d.status,"method":ck.method,"methods":[{"method":x.method,"name":x.display_name or x.method.title(),"number":x.number,"account_name":x.account_name} for x in configs]}
+        methods=[{"method":x.method,"name":x.display_name or x.method.title(),"number":x.number,"account_name":x.account_name} for x in configs]
+        wallet_row=await s.get(SystemSetting,"usdt_bep20_wallet")
+        wallet=wallet_row.value if wallet_row else ""
+        if wallet and not any(x["method"]=="usdt" for x in methods): methods.append({"method":"usdt","name":"USDT","number":"","account_name":"BEP20"})
+        return {"payment_id":d.id,"amount":str(d.amount),"status":d.status,"method":ck.method,"methods":methods}
+
+BSC_RPC_URL=os.getenv("BSC_RPC_URL","https://bsc-dataseed.binance.org").strip()
+USDT_BEP20_CONTRACT="0x55d398326f99059ff775485246999027b3197955"
+TRANSFER_TOPIC="0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
+
+async def _setting(s,key,default=""):
+    row=await s.get(SystemSetting,key)
+    return row.value if row and row.value is not None else default
+
+async def _live_usd_bdt():
+    def fetch():
+        req=urllib.request.Request("https://open.er-api.com/v6/latest/USD",headers={"User-Agent":"SM-Team-Deposit-Gateway/1.0"})
+        with urllib.request.urlopen(req,timeout=12) as r: data=json.loads(r.read().decode("utf-8"))
+        if data.get("result")!="success": raise RuntimeError("FX provider unavailable")
+        rate=Decimal(str(data.get("rates",{}).get("BDT","0")))
+        if rate<=0: raise RuntimeError("Invalid FX rate")
+        return rate
+    try: return await asyncio.to_thread(fetch)
+    except Exception as exc: raise HTTPException(503,"লাইভ USD/BDT রেট পাওয়া যাচ্ছে না। পরে আবার চেষ্টা করুন।") from exc
+
+async def _rpc(method,params):
+    def call():
+        body=json.dumps({"jsonrpc":"2.0","id":1,"method":method,"params":params}).encode()
+        req=urllib.request.Request(BSC_RPC_URL,data=body,headers={"Content-Type":"application/json","User-Agent":"SM-Team-Deposit-Gateway/1.0"})
+        with urllib.request.urlopen(req,timeout=15) as r: payload=json.loads(r.read().decode("utf-8"))
+        if payload.get("error"): raise RuntimeError("BSC RPC error")
+        return payload.get("result")
+    return await asyncio.to_thread(call)
+
+async def _verify_bep20(tx_hash,wallet,quote_block,quoted_at,expires_at,required_amount):
+    if not re.fullmatch(r"0x[a-fA-F0-9]{64}",tx_hash): return None
+    try:
+        chain=await _rpc("eth_chainId",[])
+        if str(chain).lower()!="0x38": return None
+        receipt=await _rpc("eth_getTransactionReceipt",[tx_hash])
+        if not receipt or receipt.get("status")!="0x1": return None
+        latest=await _rpc("eth_blockNumber",[])
+        if int(receipt["blockNumber"],16)<=int(quote_block or 0) or int(latest,16)-int(receipt["blockNumber"],16)<12: return None
+        block=await _rpc("eth_getBlockByNumber",[receipt["blockNumber"],False])
+        if not block or not quoted_at or not expires_at: return None
+        mined_at=datetime.fromtimestamp(int(block["timestamp"],16),tz=timezone.utc)
+        if mined_at < quoted_at or mined_at > expires_at: return None
+        recipient="0x"+wallet.lower().removeprefix("0x").rjust(40,"0")
+        received=Decimal("0")
+        for item in receipt.get("logs",[]):
+            topics=item.get("topics",[])
+            if item.get("address","").lower()!=USDT_BEP20_CONTRACT or len(topics)<3 or topics[0].lower()!=TRANSFER_TOPIC: continue
+            if "0x"+topics[2][-40:].lower()!=recipient: continue
+            received += Decimal(int(item.get("data","0x0"),16))/Decimal(10**18)
+        return (received,mined_at) if received>0 else None
+    except Exception as exc:
+        log.warning("BEP20 check temporarily failed: %s",str(exc)[:160])
+        return None
+
+@app.post("/api/checkout/{token}/usdt-quote")
+async def usdt_quote(token:str):
+    rate=await _live_usd_bdt()
+    async with Session() as s:
+        ck=await s.scalar(select(DepositCheckout).where(DepositCheckout.token==token).with_for_update())
+        if not ck: raise HTTPException(404,"Payment link not found")
+        d=await s.get(Deposit,ck.deposit_id)
+        if not d or d.status not in ("pending_payment","awaiting_gateway"): raise HTTPException(409,"Deposit request is no longer open")
+        wallet=await _setting(s,"usdt_bep20_wallet","")
+        if not re.fullmatch(r"0x[a-fA-F0-9]{40}",wallet): raise HTTPException(503,"Admin has not configured a valid BEP20 wallet")
+        chain=await _rpc("eth_chainId",[])
+        if str(chain).lower()!="0x38": raise HTTPException(503,"BSC mainnet RPC unavailable")
+        await s.execute(text("SELECT pg_advisory_xact_lock(8675309)"))
+        quote_block=await _rpc("eth_blockNumber",[])
+        requested=Decimal(d.amount)
+        base_amount=(requested/rate).quantize(Decimal("0.000001"),rounding=ROUND_DOWN)
+        if base_amount < Decimal("0.100000"):
+            raise HTTPException(400,"USDT-এর সর্বনিম্ন ডিপোজিট 0.10 USDT (10 cents)।")
+        now=datetime.now(timezone.utc); expires=now+timedelta(minutes=10)
+        active=(await s.scalars(select(DepositCheckout.crypto_usdt_amount).where(DepositCheckout.method=="usdt",DepositCheckout.status.in_(["quoted","pending_review"]),DepositCheckout.crypto_expires_at>now))).all()
+        occupied={Decimal(v) for v in active if v is not None}
+        amount=base_amount
+        for _ in range(10000):
+            if amount not in occupied: break
+            amount+=Decimal("0.000001")
+        else: raise HTTPException(503,"এই মুহূর্তে unique USDT amount তৈরি করা যাচ্ছে না।")
+        ck.method="usdt"; ck.crypto_rate=rate; ck.crypto_usdt_amount=amount; ck.crypto_wallet_address=wallet; ck.crypto_requested_bdt=requested; ck.crypto_quote_block=int(quote_block,16); ck.crypto_quoted_at=now; ck.crypto_expires_at=expires; ck.status="quoted"
+        await s.commit()
+        return {"network":"BEP20","requested_bdt":str(requested),"usd_bdt_rate":str(rate),"usdt_amount":str(amount),"wallet_address":wallet,"expires_at":expires.isoformat(),"valid_for_seconds":600,"warning":"শুধু BNB Smart Chain (BEP20) নেটওয়ার্কে USDT পাঠাবেন।"}
+
+@app.post("/api/checkout/{token}/usdt-submit")
+async def usdt_submit(token:str,payload:dict):
+    tx=str(payload.get("trx_id","")).strip().lower()
+    proof=str(payload.get("proof_image","")).strip()
+    if not re.fullmatch(r"0x[a-fA-F0-9]{64}",tx): raise HTTPException(400,"সঠিক BEP20 Transaction Hash দিন।")
+    if not proof.startswith("data:image/") or len(proof)>4500000: raise HTTPException(400,"সর্বোচ্চ 3 MB-এর Screenshot দিন।")
+    if not any(proof.startswith("data:image/"+kind) for kind in ("png","jpeg","webp")): raise HTTPException(400,"PNG, JPEG বা WEBP screenshot দিন।")
+    try: base64.b64decode(proof.split(",",1)[1],validate=True)
+    except Exception: raise HTTPException(400,"Screenshot file invalid")
+    async with Session() as s:
+        ck=await s.scalar(select(DepositCheckout).where(DepositCheckout.token==token).with_for_update())
+        if not ck or ck.method!="usdt" or not ck.crypto_rate or not ck.crypto_wallet_address: raise HTTPException(409,"আগে USDT quote তৈরি করুন।")
+        d=await s.get(Deposit,ck.deposit_id)
+        if not d or d.status not in ("pending_payment","awaiting_gateway"): raise HTTPException(409,"Deposit request is no longer open")
+        if await s.scalar(select(DepositCheckout).where(DepositCheckout.trx_id==tx)): raise HTTPException(409,"এই TXID আগে জমা হয়েছে।")
+        if not ck.crypto_expires_at or not ck.crypto_quoted_at: raise HTTPException(409,"USDT quote expired. নতুন quote তৈরি করুন।")
+        ck.trx_id=tx; ck.crypto_proof_image=proof; ck.status="pending_review"; d.method="usdt"; d.status="pending_review"
+        await s.commit()
+        admin_ids={int(v) for v in os.getenv("ADMIN_IDS","").split(",") if v.strip().isdigit()}
+        bot_token=os.getenv("BOT_TOKEN","").strip()
+        if admin_ids and bot_token:
+            bot=Bot(bot_token)
+            try:
+                msg=f"🆕 USDT BEP20 Deposit\\n🧾 Deposit ID: #{d.id}\\n👤 User ID: {d.user_id}\\n💰 Requested: {ck.crypto_requested_bdt} BDT\\n₮ Required: {ck.crypto_usdt_amount} USDT\\n📈 Rate: 1 USD = {ck.crypto_rate} BDT\\n🔗 TXID: {tx}\\n⏳ Blockchain verification pending."
+                proof_head=ck.crypto_proof_image.split(",",1)[0]
+                extension="png" if "png" in proof_head else ("webp" if "webp" in proof_head else "jpg")
+                image_data=base64.b64decode(ck.crypto_proof_image.split(",",1)[1])
+                for aid in admin_ids:
+                    try: await bot.send_photo(aid,BufferedInputFile(image_data,filename=f"usdt-proof-{d.id}.{extension}"),caption=msg)
+                    except Exception:
+                        try: await bot.send_message(aid,msg)
+                        except Exception: pass
+            finally: await bot.session.close()
+        return {"ok":True,"message":"TXID ও Screenshot জমা হয়েছে। Blockchain confirmation যাচাই চলছে।","payment_id":d.id}
+
+@app.get("/api/admin/usdt-config",dependencies=[Depends(admin_auth)])
+async def get_usdt_config():
+    async with Session() as s: return {"wallet_address":await _setting(s,"usdt_bep20_wallet","")}
+
+@app.post("/api/admin/usdt-config")
+async def save_usdt_config(payload:dict,auth:bool=Depends(admin_auth)):
+    wallet=str(payload.get("wallet_address","")).strip()
+    if not re.fullmatch(r"0x[a-fA-F0-9]{40}",wallet): raise HTTPException(400,"Valid BEP20 wallet address required")
+    async with Session() as s:
+        row=await s.get(SystemSetting,"usdt_bep20_wallet")
+        if row is None: s.add(SystemSetting(key="usdt_bep20_wallet",value=wallet))
+        else: row.value=wallet
+        await s.commit()
+    return {"ok":True,"wallet_address":wallet}
+
+async def crypto_deposit_poller(bot):
+    while True:
+        try:
+            async with Session() as s:
+                pairs=(await s.execute(select(DepositCheckout,Deposit).join(Deposit,Deposit.id==DepositCheckout.deposit_id).where(DepositCheckout.method=="usdt",DepositCheckout.status=="pending_review",DepositCheckout.trx_id.is_not(None)).limit(40))).all()
+                jobs=[(ck.id,d.id,d.user_id,ck.trx_id,ck.crypto_wallet_address,ck.crypto_rate,ck.crypto_requested_bdt,ck.crypto_quote_block,ck.crypto_quoted_at,ck.crypto_expires_at,ck.crypto_usdt_amount) for ck,d in pairs]
+            for ckid,did,uid,tx,wallet,rate,requested,quote_block,quoted_at,expires_at,required_amount in jobs:
+                if not wallet or not rate or not requested: continue
+                verification=await _verify_bep20(tx,wallet,quote_block,quoted_at,expires_at,required_amount)
+                if verification is None: continue
+                received,mined_at=verification
+                notice=None
+                async with Session() as s:
+                    ck=await s.scalar(select(DepositCheckout).where(DepositCheckout.id==ckid).with_for_update())
+                    d=await s.scalar(select(Deposit).where(Deposit.id==did).with_for_update())
+                    if not ck or not d or ck.status!="pending_review" or d.status!="pending_review": continue
+                    if await s.scalar(select(Deposit.id).where(Deposit.provider_payment_id==tx)): continue
+                    received_bdt=(received*Decimal(rate)).quantize(Decimal("0.01"),rounding=ROUND_DOWN)
+                    credited=min(Decimal(requested),received_bdt).quantize(Decimal("0.01"),rounding=ROUND_DOWN)
+                    if credited<=0: continue
+                    user=await s.get(User,uid)
+                    if not user: continue
+                    before=Decimal(user.balance or 0); user.balance=before+credited
+                    d.amount=credited; d.provider_payment_id=tx; d.status="approved"
+                    ck.crypto_received_usdt=received; ck.status="approved"
+                    referral=None
+                    if user.referred_by:
+                        parent=await s.get(User,user.referred_by)
+                        if parent:
+                            reward=(credited*Decimal("0.05")).quantize(Decimal("0.01")); parent.balance=Decimal(parent.balance or 0)+reward; parent.referral_rewards=Decimal(parent.referral_rewards or 0)+reward; referral=(parent.id,reward)
+                    await s.commit(); notice=(before,user.balance,credited,received,referral)
+                if notice:
+                    before,after,credited,received,referral=notice
+                    try: await bot.send_message(uid,f"✅ USDT ডিপোজিট সফল!\\n💰 Verified: {received:.8f} USDT\\n📥 যোগ হয়েছে: {credited:.2f} BDT\\n📌 আগের ব্যালেন্স: {before:.2f} BDT\\n📌 বর্তমান ব্যালেন্স: {after:.2f} BDT\\n🔗 TX: {tx}")
+                    except Exception: pass
+        except Exception as exc: log.warning("USDT verifier loop: %s",str(exc)[:180])
+        await asyncio.sleep(25)
 
 @app.post("/api/checkout/{token}/submit")
 async def checkout_submit(token:str,payload:dict):
