@@ -146,7 +146,7 @@ async def get_usd_bdt_rate():
 async def provider_catalog_poller():
  while True:
   try:
-   await asyncio.sleep(600)
+   await asyncio.sleep(60)
    if await configure_smmrx_from_env():
     count,cats=await sync_smmrx_catalog()
     log.info("SMMRX catalog refreshed: %s services in %s categories",count,cats)
