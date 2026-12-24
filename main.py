@@ -111,8 +111,8 @@ def keyboard(admin=False):
  if admin: rows.append([KeyboardButton(text="Admin Panel")])
  return ReplyKeyboardMarkup(keyboard=styled_reply_rows(rows),resize_keyboard=True)
 def order_keyboard(option_rows,admin=False):
- # Keep category/service navigation above the permanent main-menu rows.
- return ReplyKeyboardMarkup(keyboard=styled_reply_rows(option_rows+keyboard(admin).keyboard),resize_keyboard=True)
+ # During category/service selection, show only the order navigation buttons.
+ return ReplyKeyboardMarkup(keyboard=styled_reply_rows(option_rows),resize_keyboard=True)
 async def handle_order_menu(m:Message,state:FSMContext):
  choice=(m.text or "").strip()
  if choice=="⬅️ MAIN MENU":
