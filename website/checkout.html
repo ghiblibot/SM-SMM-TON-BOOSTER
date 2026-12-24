@@ -41,11 +41,21 @@ body.gateway-bkash{background:linear-gradient(145deg,#e2136e,#b90d58 58%,#f04b91
 <p class="muted" style="margin-bottom:4px">পেমেন্ট পাঠানোর জন্য নির্ধারিত নম্বর</p>
 <div class="number-row"><div class="number" id="number"></div><button class="copy" id="copyBtn" type="button">Copy Payment Number</button></div>
 <p class="muted" style="font-size:13px">পেমেন্ট সম্পন্ন হলে নিচের ফর্মে লেনদেনের তথ্য সঠিকভাবে প্রদান করুন।</p>
+<div id="manualForm">
 <label for="phone">প্রেরকের মোবাইল নম্বর (যে নম্বর থেকে পেমেন্ট করেছেন)</label>
 <input class="field" id="phone" inputmode="numeric" autocomplete="tel" placeholder="প্রেরকের মোবাইল নম্বর লিখুন">
 <label for="trx">Transaction ID (TrxID)</label>
 <input class="field" id="trx" autocomplete="off" placeholder="পেমেন্টের TrxID লিখুন">
 <button class="btn" id="submit" type="button">পেমেন্টের তথ্য যাচাইয়ের জন্য জমা দিন</button>
+</div>
+<section id="cryptoForm" class="hidden" style="margin-top:18px">
+<div class="warning"><b>USDT — BEP20 ONLY</b><br>শুধু BNB Smart Chain (BEP20) নেটওয়ার্কে USDT পাঠাবেন। অন্য নেটওয়ার্কে পাঠালে অর্থ হারাতে পারেন।</div>
+<p><b>আপনাকে পাঠাতে হবে</b></p><div class="number-row"><div class="number" id="usdtAmount">লোড হচ্ছে...</div><button class="copy" id="copyUsdt" type="button">Copy USDT</button></div>
+<p class="muted" id="usdtRate"></p><p><b>Admin BEP20 Wallet Address</b></p><div class="number-row"><div class="number" id="usdtWallet" style="word-break:break-all"></div><button class="copy" id="copyWallet" type="button">Copy Address</button></div>
+<label for="usdtTrx">BEP20 Transaction Hash (TXID)</label><input class="field" id="usdtTrx" autocomplete="off" placeholder="0x... Transaction Hash">
+<label for="usdtProof">Payment Screenshot Proof</label><input class="field" id="usdtProof" type="file" accept="image/*"><p class="muted" style="font-size:12px">সর্বোচ্চ 3 MB-এর screenshot দিন।</p>
+<button class="btn" id="submitUsdt" type="button">Submit USDT Deposit Proof</button>
+</section>
 </section><div id="msg" role="status"></div>
 </section>
 <p class="muted" style="font-size:12px;margin-top:22px">🔒 আপনার জমা দেওয়া পেমেন্ট তথ্য Admin যাচাই করবেন। সফলভাবে অনুমোদিত হলে ডিপোজিটের অর্থ আপনার অ্যাকাউন্ট ব্যালেন্সে যোগ হবে। প্রতিটি TrxID একবারই ব্যবহার করা যাবে।</p>
@@ -64,7 +74,7 @@ async function init(){try{
  b.append(logo,hint);b.onclick=()=>{b.style.transform='scale(.96)';setTimeout(()=>location.assign(location.pathname+'?method='+encodeURIComponent(x.method)),100)};$('methods').append(b)}
  const chosen=new URLSearchParams(location.search).get('method');if(chosen){const method=data.methods.find(x=>x.method===chosen);if(method){$('methods').classList.add('hidden');document.querySelector('#content>p').classList.add('hidden');$('instructions').classList.remove('hidden');renderDetails(method)}}
  }catch(e){$('loading').textContent=e.message}}
-function renderDetails(x){selected=x;document.body.classList.remove('gateway-bkash','gateway-nagad','gateway-rocket','gateway-upay');if(['bkash','nagad','rocket','upay'].includes(x.method))document.body.classList.add('gateway-'+x.method);$('instructions').classList.remove('hidden');$('msg').textContent='';
+function renderDetails(x){selected=x;document.body.classList.remove('gateway-bkash','gateway-nagad','gateway-rocket','gateway-upay','gateway-usdt');if(['bkash','nagad','rocket','upay','usdt'].includes(x.method))document.body.classList.add('gateway-'+x.method);$('instructions').classList.remove('hidden');$('msg').textContent='';$('manualForm').classList.toggle('hidden',x.method==='usdt');$('cryptoForm').classList.toggle('hidden',x.method!=='usdt');if(x.method==='usdt')loadUsdtQuote();
  const bk=x.method==='bkash', ng=x.method==='nagad';
  $('methodTitle').textContent=x.name+' Payment';
  $('number').textContent=x.number;
@@ -83,5 +93,12 @@ $('submit').onclick=async()=>{if(!selected)return $('msg').textContent='অন�
  try{const d=await api('/api/checkout/'+token+'/submit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({method:selected.method,payment_type:paymentType,trx_id:trx,sender_phone:phone})});
  $('msg').textContent='✅ '+d.message+' Payment ID #'+d.payment_id;$('instructions').classList.add('hidden');$('methods').classList.add('hidden');
  }catch(e){$('msg').textContent='❌ '+e.message}finally{$('submit').disabled=false}};
+
+let usdtQuote=null;
+async function loadUsdtQuote(){$('usdtAmount').textContent='লাইভ রেট নেওয়া হচ্ছে...';try{usdtQuote=await api('/api/checkout/'+token+'/usdt-quote',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});$('usdtAmount').textContent=usdtQuote.usdt_amount+' USDT';$('usdtWallet').textContent=usdtQuote.wallet_address;$('usdtRate').textContent='লাইভ রেট: 1 USD = '+usdtQuote.usd_bdt_rate+' BDT · আপনার নির্বাচিত: '+usdtQuote.requested_bdt+' BDT';}catch(e){$('usdtAmount').textContent=e.message;$('usdtWallet').textContent='';}}
+async function copyText(value,button,label){try{await navigator.clipboard.writeText(value)}catch(e){const t=document.createElement('textarea');t.value=value;document.body.append(t);t.select();document.execCommand('copy');t.remove()}button.textContent='Copied!';setTimeout(()=>button.textContent=label,1500)}
+$('copyUsdt').onclick=()=>{if(usdtQuote)copyText(usdtQuote.usdt_amount,$('copyUsdt'),'Copy USDT')};
+$('copyWallet').onclick=()=>{if(usdtQuote)copyText(usdtQuote.wallet_address,$('copyWallet'),'Copy Address')};
+$('submitUsdt').onclick=async()=>{if(!usdtQuote)return $('msg').textContent='USDT quote পাওয়া যায়নি। আবার চেষ্টা করুন।';const trx=$('usdtTrx').value.trim();const file=$('usdtProof').files[0];if(!/^0x[a-fA-F0-9]{64}$/.test(trx))return $('msg').textContent='সঠিক BEP20 Transaction Hash দিন।';if(!file||!file.type.startsWith('image/'))return $('msg').textContent='Payment screenshot নির্বাচন করুন।';if(file.size>3*1024*1024)return $('msg').textContent='Screenshot সর্বোচ্চ 3 MB হতে পারবে।';const reader=new FileReader();reader.onload=async()=>{$('submitUsdt').disabled=true;try{const d=await api('/api/checkout/'+token+'/usdt-submit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({trx_id:trx,proof_image:reader.result})});$('msg').textContent='✅ '+d.message+' Deposit #'+d.payment_id;$('cryptoForm').classList.add('hidden')}catch(e){$('msg').textContent='❌ '+e.message}finally{$('submitUsdt').disabled=false}};reader.onerror=()=>$('msg').textContent='Screenshot পড়া যায়নি। আবার নির্বাচন করুন।';reader.readAsDataURL(file)};
 init();
 </script></body></html>
