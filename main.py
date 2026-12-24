@@ -128,6 +128,21 @@ async def configure_smmrx_from_env():
   else: setting.value="2"
   await s.commit()
  return True
+async def get_usd_bdt_rate():
+ fallback=Decimal(os.getenv("SMMRX_USD_BDT_FALLBACK","135"))
+ def fetch():
+  req=urllib.request.Request("https://open.er-api.com/v6/latest/USD",headers={"User-Agent":"SM-SMM-BOOSTER/1.0"})
+  with urllib.request.urlopen(req,timeout=15) as response:
+   return json.loads(response.read().decode("utf-8"))
+ try:
+  data=await asyncio.to_thread(fetch)
+  if data.get("result")!="success": raise RuntimeError("FX rate source returned an unsuccessful response")
+  rate=Decimal(str(data.get("rates",{}).get("BDT","")))
+  if not rate.is_finite() or rate<50 or rate>300: raise RuntimeError("FX rate is outside the expected range")
+  return rate
+ except Exception as e:
+  log.warning("Live USD/BDT rate unavailable; using fallback BDT %s: %s",fallback,str(e)[:160])
+  return fallback
 async def provider_catalog_poller():
  while True:
   try:
@@ -162,7 +177,7 @@ async def sync_smmrx_catalog():
    if v.provider_service_id not in incoming: v.active=False
   setting=await s.get(SystemSetting,"provider_markup")
   markup=Decimal("2")
-  usd_bdt=Decimal(os.getenv("SMMRX_USD_BDT_RATE","124.91"))
+  usd_bdt=await get_usd_bdt_rate()
   for pid,name,cat,rate,mn,mx in rows:
    v=await s.scalar(select(Service).where(Service.provider_server_id==server.id,Service.provider_service_id==pid))
    price=(rate*usd_bdt+markup).quantize(Decimal("0.0001"))
