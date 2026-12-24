@@ -174,6 +174,8 @@ async def delete_category(m:Message,state:FSMContext):
  async with Session() as s:
   cat=await s.get(Category,cid)
   if not cat: return await m.answer("Not found.")
+  used=await s.scalar(select(func.count()).select_from(Service).where(Service.category_id==cid))
+  if used: return await m.answer("This category still has services. Delete or move its services first.")
   await s.delete(cat); await s.commit()
  await state.clear(); await m.answer("Category deleted.")
 async def rename_category(m:Message):
@@ -220,6 +222,8 @@ async def delete_service(m:Message):
  async with Session() as s:
   x=await s.get(Service,sid)
   if not x: return await m.answer("Service not found.")
+  used=await s.scalar(select(func.count()).select_from(Order).where(Order.service_id==sid))
+  if used: return await m.answer("This service has order history and cannot be deleted. Turn it OFF instead.")
   await s.delete(x); await s.commit()
  await m.answer("Service deleted.")
 async def support(m:Message):
