@@ -321,6 +321,59 @@ async def checkout_submit(token:str,payload:dict):
                 await bot.session.close()
         return {"ok":True,"message":"TrxID submitted. Admin verification is pending.","payment_id":d.id}
 
+@app.get("/api/admin/deposits",dependencies=[Depends(admin_auth)])
+async def admin_deposits(status_filter:str="all",order_id:int|None=None,amount:str|None=None,limit:int=100):
+    if Session is None: raise HTTPException(503,"Database is not configured")
+    if status_filter not in ("all","pending","success","rejected"):
+        raise HTTPException(400,"Invalid deposit status filter")
+    limit=max(1,min(limit,200))
+    async with Session() as s:
+        stmt=select(Deposit,DepositCheckout,User).outerjoin(DepositCheckout,DepositCheckout.deposit_id==Deposit.id).outerjoin(User,User.id==Deposit.user_id)
+        if order_id is not None: stmt=stmt.where(Deposit.id==order_id)
+        if status_filter=="pending": stmt=stmt.where(Deposit.status.in_(("pending_review","pending_payment","awaiting_gateway")))
+        elif status_filter=="success": stmt=stmt.where(Deposit.status.in_(("approved","success")))
+        elif status_filter=="rejected": stmt=stmt.where(Deposit.status=="rejected")
+        if amount is not None and amount.strip():
+            try: wanted=Decimal(amount.strip())
+            except InvalidOperation: raise HTTPException(400,"Invalid amount")
+            stmt=stmt.where((Deposit.amount==wanted) | (DepositCheckout.crypto_usdt_amount==wanted))
+        stmt=stmt.order_by(Deposit.created_at.desc()).limit(limit)
+        rows=(await s.execute(stmt)).all()
+        items=[]
+        for d,ck,u in rows:
+            items.append({
+                "order_id":d.id,"user_id":d.user_id,"customer_balance":str(u.balance) if u else None,
+                "amount":str(d.amount),"method":(ck.method if ck and ck.method else d.method),
+                "status":d.status,"transaction_id":ck.trx_id if ck else d.provider_payment_id,
+                "sender_phone":ck.sender_phone if ck else None,
+                "usdt_amount":str(ck.crypto_usdt_amount) if ck and ck.crypto_usdt_amount is not None else None,
+                "receipt_available":bool(ck and ck.crypto_proof_image),
+                "created_at":d.created_at.isoformat() if d.created_at else None
+            })
+    return {"deposits":items,"count":len(items)}
+
+@app.get("/api/admin/deposits/{deposit_id}",dependencies=[Depends(admin_auth)])
+async def admin_deposit_detail(deposit_id:int):
+    if Session is None: raise HTTPException(503,"Database is not configured")
+    async with Session() as s:
+        d=await s.get(Deposit,deposit_id)
+        if not d: raise HTTPException(404,"Deposit not found")
+        ck=await s.scalar(select(DepositCheckout).where(DepositCheckout.deposit_id==d.id))
+        u=await s.get(User,d.user_id)
+        return {
+            "order_id":d.id,"user_id":d.user_id,"customer_balance":str(u.balance) if u else None,
+            "amount":str(d.amount),"method":(ck.method if ck and ck.method else d.method),
+            "status":d.status,"provider_payment_id":d.provider_payment_id,
+            "transaction_id":ck.trx_id if ck else d.provider_payment_id,
+            "sender_phone":ck.sender_phone if ck else None,"payment_type":ck.payment_type if ck else None,
+            "usdt_amount":str(ck.crypto_usdt_amount) if ck and ck.crypto_usdt_amount is not None else None,
+            "usdt_rate":str(ck.crypto_rate) if ck and ck.crypto_rate is not None else None,
+            "wallet_address":ck.crypto_wallet_address if ck else None,
+            "receipt":ck.crypto_proof_image if ck else None,
+            "created_at":d.created_at.isoformat() if d.created_at else None,
+            "checkout_status":ck.status if ck else None
+        }
+
 @app.get("/api/admin/payment-configs",dependencies=[Depends(admin_auth)])
 async def get_payment_configs():
     async with Session() as s:
