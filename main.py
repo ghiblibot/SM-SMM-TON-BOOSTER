@@ -120,6 +120,23 @@ async def services(m:Message):
  if topup: rows.append([("🎮 PREPAID TOP-UP SERVICES","group:topup")])
  if not rows: return await m.answer("No service categories available yet.")
  await m.answer("Choose service type:",reply_markup=inline(rows))
+async def price_info(m:Message):
+ async with Session() as s:
+  cats=(await s.scalars(select(Category).where(Category.active.is_(True),Category.kind!="topup").order_by(Category.id))).all()
+  lines=[]
+  for cat in cats:
+   items=(await s.scalars(select(Service).where(Service.category_id==cat.id,Service.active.is_(True)).order_by(Service.id))).all()
+   if not items: continue
+   lines.append(f"📂 <b>{cat.name}</b>")
+   for v in items:
+    if v.pricing_type=="fixed":
+     lines.append(f"  • {v.name}\n    💵 Price: <b>{Decimal(v.price_per_1000):.2f} BDT</b>")
+    else:
+     lines.append(f"  • {v.name}\n    💵 Rate: <b>{Decimal(v.price_per_1000):.4f} BDT / 1K</b>\n    🔻 Min: {v.min_quantity} · 🔺 Max: {v.max_quantity}")
+   lines.append("")
+ if not lines:
+  return await m.answer("ℹ️ এখনো কোনো active SMM category বা service-এর Price Info নেই।")
+ await m.answer("🔔 <b>PRICE & INFO</b>\n━━━━━━━━━━━━━━━━━━━━\n" + "\\n".join(lines) + "━━━━━━━━━━━━━━━━━━━━\n📌 সর্বশেষ আপডেটেড দাম ও সার্ভিসের তথ্য এখানে দেখানো হচ্ছে।",parse_mode="HTML")
 async def category(c:CallbackQuery):
  if c.data.startswith("group:"):
   kind=c.data.split(":",1)[1]
@@ -568,7 +585,7 @@ async def main():
  dp.message.register(services,F.text.in_({"Service","🛒 NEW ORDER"})); dp.message.register(account,F.text.in_({"My Account","💸 MONEY"}))
  dp.message.register(deposit_start,F.text.in_({"Deposit","💰 DEPOSIT"})); dp.message.register(balance,F.text=="Balance")
  dp.message.register(support,F.text.in_({"Support","🎧 SUPPORT"})); dp.message.register(refer,F.text.in_({"Refer","🧬 REFER & EARN"}))
- dp.message.register(orders,F.text.in_({"My Order","📦 MY ORDER"})); dp.message.register(services,F.text=="🔔 PRICE & INFO"); dp.message.register(admin,F.text=="Admin Panel")
+ dp.message.register(orders,F.text.in_({"My Order","📦 MY ORDER"})); dp.message.register(price_info,F.text=="🔔 PRICE & INFO"); dp.message.register(admin,F.text=="Admin Panel")
  dp.callback_query.register(category,F.data.startswith("cat:") | F.data.startswith("group:")); dp.callback_query.register(choose_service,F.data.startswith("svc:"))
  dp.callback_query.register(admin_action,F.data.startswith("adm:")); dp.callback_query.register(deposit_review,F.data.startswith("dapprove:") | F.data.startswith("dreject:")); dp.callback_query.register(order_confirm,F.data=="order:confirm"); dp.callback_query.register(order_cancel,F.data=="order:cancel"); dp.callback_query.register(order_status_action,F.data.startswith("orderstatus:"))
  dp.message.register(quantity,Steps.qty); dp.message.register(target,Steps.target); dp.message.register(deposit_amount,Steps.deposit)
