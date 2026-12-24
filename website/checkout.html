@@ -10,7 +10,7 @@
 .summary{background:#0e172b;border:1px solid #34425f;border-radius:13px;padding:13px;margin:14px 0}
 .methods{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:14px 0}
 .method{min-height:105px;border:2px solid #40506f;border-radius:15px;background:#202c46;color:white;padding:13px;text-align:center;cursor:pointer}
-.method.active{border-color:#5eead4;background:#243b4b}.logo{display:flex;align-items:center;justify-content:center;height:42px;font-size:24px;font-weight:900;letter-spacing:-1px;margin-bottom:5px}
+.method.active{border-color:#5eead4;background:#243b4b}.logo{display:flex;align-items:center;justify-content:center;height:42px;margin-bottom:5px}.logo img{max-width:132px;max-height:42px;object-fit:contain}
 .bkash-logo{color:#e2136e}.nagad-logo{color:#f58220}.method small{display:block;color:#c3cee2;font-size:12px}
 .panel{background:#0e172b;border:1px solid #34425f;border-radius:14px;padding:15px;margin-top:14px}
 .warning{background:#392b19;border:1px solid #8b6428;color:#ffe4ad;padding:12px;border-radius:11px;line-height:1.55;margin:12px 0}
@@ -57,7 +57,8 @@ async function init(){try{
  $('pid').textContent='#'+data.payment_id;$('amount').textContent=data.amount+' BDT';$('exactAmount').textContent=data.amount+' BDT';
  if(!data.methods.length){$('methods').textContent='এই মুহূর্তে কোনো পেমেন্ট মাধ্যম চালু নেই। Admin-এর সাথে যোগাযোগ করুন।';return}
  for(const x of data.methods){const b=document.createElement('button');b.type='button';b.className='method';
- const logo=document.createElement('span');logo.className='logo '+(x.method==='bkash'?'bkash-logo':'nagad-logo');logo.textContent=x.method==='bkash'?'bKash':'Nagad';
+ const logo=document.createElement('span');logo.className='logo';
+ const img=document.createElement('img');img.src=x.method==='bkash'?'https://raw.githubusercontent.com/mdmubarokhosin/Bd-MFS-Logo/refs/heads/main/logos/png/bkash.png':'https://raw.githubusercontent.com/mdmubarokhosin/Bd-MFS-Logo/refs/heads/main/logos/png/nagad.png';img.alt=x.method==='bkash'?'bKash Logo':'Nagad Logo';logo.append(img);
  const hint=document.createElement('small');hint.textContent='Tap to select';
  b.append(logo,hint);b.onclick=()=>choose(x,b);$('methods').append(b)}
  }catch(e){$('loading').textContent=e.message}}
