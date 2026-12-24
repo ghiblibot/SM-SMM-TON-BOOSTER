@@ -1,4 +1,4 @@
-import asyncio, logging, os, secrets, re
+import asyncio, logging, os, secrets, re, unicodedata
 from decimal import Decimal, InvalidOperation
 from datetime import datetime
 from urllib.parse import urlparse
@@ -96,7 +96,25 @@ class Steps(StatesGroup):
 engine=None
 Session=None
 def clean_emoji(value):
- return re.sub(r"[\\U0001F000-\\U0001FAFF\\U00002600-\\U000027BF\\U0001F1E6-\\U0001F1FF\\uFE0F\\u200D]", "", str(value))
+ return "".join(ch for ch in str(value) if not unicodedata.category(ch).startswith("S") or unicodedata.category(ch)=="Sc")
+def clean_markup(markup):
+ if isinstance(markup, ReplyKeyboardMarkup):
+  rows=[[button.model_copy(update={"text":clean_emoji(button.text)}) for button in row] for row in markup.keyboard]
+  return markup.model_copy(update={"keyboard":rows})
+ if isinstance(markup, InlineKeyboardMarkup):
+  rows=[[button.model_copy(update={"text":clean_emoji(button.text)}) for button in row] for row in markup.inline_keyboard]
+  return markup.model_copy(update={"inline_keyboard":rows})
+ return markup
+_original_message_answer=Message.answer
+async def _clean_message_answer(self, text, **kwargs):
+ kwargs["reply_markup"]=clean_markup(kwargs.get("reply_markup"))
+ return await _original_message_answer(self, clean_emoji(text), **kwargs)
+Message.answer=_clean_message_answer
+_original_bot_send_message=Bot.send_message
+async def _clean_bot_send_message(self, chat_id, text, **kwargs):
+ kwargs["reply_markup"]=clean_markup(kwargs.get("reply_markup"))
+ return await _original_bot_send_message(self, chat_id, clean_emoji(text), **kwargs)
+Bot.send_message=_clean_bot_send_message
 def styled_reply_rows(rows):
  styles=("danger","primary","success")
  index=0
