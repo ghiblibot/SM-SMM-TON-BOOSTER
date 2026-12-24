@@ -697,17 +697,28 @@ async def main():
   await c.execute(text("ALTER TABLE deposit_checkouts ADD COLUMN IF NOT EXISTS payment_type VARCHAR(20)"))
   await c.execute(text("ALTER TABLE payment_configs ADD COLUMN IF NOT EXISTS display_name VARCHAR(40) NOT NULL DEFAULT ''"))
  async with Session() as s:
-  # Keep all top-up records and order history, but disable every top-up category/service.
-  topup_categories=(await s.scalars(select(Category).where(
-   (Category.kind=="topup") | (Category.name.ilike("%top-up%")) | (Category.name.ilike("%top up%"))
-  ))).all()
-  topup_ids=[cat.id for cat in topup_categories]
-  for cat in topup_categories:
-   cat.active=False
-  if topup_ids:
-   topup_services=(await s.scalars(select(Service).where(Service.category_id.in_(topup_ids)))).all()
-   for item in topup_services:
-    item.active=False
+  # Replace the old visible SMM categories with the user's new category set.
+  new_category_names=[
+   "🐽 NEW Service Fast",
+   "💎 Facebook Service",
+   "✈️ Telegram Service",
+   "🪪 Instagram Service",
+   "🔥 TikTok Service",
+  ]
+  existing=(await s.scalars(select(Category))).all()
+  for cat in existing:
+   if cat.kind=="topup" or "top-up" in cat.name.lower() or "top up" in cat.name.lower():
+    cat.active=False
+    old_services=(await s.scalars(select(Service).where(Service.category_id==cat.id))).all()
+    for item in old_services: item.active=False
+   elif cat.name not in new_category_names:
+    cat.active=False
+  for name in new_category_names:
+   cat=await s.scalar(select(Category).where(Category.name==name))
+   if cat is None:
+    s.add(Category(name=name,kind="smm",active=True))
+   else:
+    cat.kind="smm"; cat.active=True
   await s.commit()
  if not TOKEN:
   log.warning("BOT_TOKEN not set. Waiting for token to be added in Render Environment.")
