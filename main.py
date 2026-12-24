@@ -888,33 +888,15 @@ async def main():
   await c.execute(text("ALTER TABLE services ADD COLUMN IF NOT EXISTS provider_server_id INTEGER REFERENCES provider_servers(id)"))
   await c.execute(text("ALTER TABLE orders ADD COLUMN IF NOT EXISTS provider_order_id VARCHAR(80)"))
  async with Session() as s:
-  # Keep platform categories; imported provider services will be sorted into matching categories.
-  new_category_names=["🐽 NEW Service Fast","💎 Facebook Service","✈️ Telegram Service","🪪 Instagram Service","🔥 TikTok Service"]
-  existing=(await s.scalars(select(Category))).all()
-  for cat in existing:
-   cat.name=clean_emoji(cat.name).strip()[:120]
-  await s.flush()
-  all_services=(await s.scalars(select(Service))).all()
-  for item in all_services:
-   item.name=clean_emoji(item.name).strip()[:160]
-  for cat in existing:
-   if cat.name not in new_category_names:
+  provider=await s.scalar(select(ProviderServer).where(ProviderServer.name=="SMMRX",ProviderServer.active.is_(True)))
+  if not provider or not provider.api_url or not provider.api_key:
+   # Until the new provider is configured, hide the legacy catalog without deleting order history.
+   cats=(await s.scalars(select(Category).where(Category.kind!="topup",Category.name!="CPM"))).all()
+   for cat in cats:
     cat.active=False
-    old_services=(await s.scalars(select(Service).where(Service.category_id==cat.id))).all()
-    for item in old_services: item.active=False
-  for name in new_category_names:
-   cat=await s.scalar(select(Category).where(Category.name==name))
-   if cat is None:
-    s.add(Category(name=name,kind="smm",active=True))
-   else:
-    cat.kind="smm"; cat.active=True
-  await s.flush()
-  telegram_cat=await s.scalar(select(Category).where(Category.name=="✈️ Telegram Service"))
-  if telegram_cat:
-   telegram_services=(await s.scalars(select(Service).where(Service.category_id==telegram_cat.id))).all()
-   for item in telegram_services:
-    item.min_quantity=100; item.max_quantity=500000
-  await s.commit()
+    rows=(await s.scalars(select(Service).where(Service.category_id==cat.id))).all()
+    for row in rows: row.active=False
+   await s.commit()
  if not TOKEN:
   log.warning("BOT_TOKEN not set. Waiting for token to be added in Render Environment.")
   while not os.getenv("BOT_TOKEN","").strip(): await asyncio.sleep(30)
