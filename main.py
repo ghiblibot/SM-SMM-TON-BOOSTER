@@ -260,7 +260,7 @@ def styled_reply_rows(rows):
   result.append(styled)
  return result
 def keyboard(admin=False):
- rows=[[KeyboardButton(text="🛒 NEW ORDER"),KeyboardButton(text="💸 MONEY")],[KeyboardButton(text="💰 DEPOSIT"),KeyboardButton(text="🎧 SUPPORT")],[KeyboardButton(text="🔔 PRICE & INFO"),KeyboardButton(text="🧬 REFER & EARN")],[KeyboardButton(text="📦 MY ORDER")]]
+ rows=[[KeyboardButton(text="🛒 NEW ORDER"),KeyboardButton(text="💸 MONEY")],[KeyboardButton(text="💰 DEPOSIT"),KeyboardButton(text="🎧 SUPPORT")],[KeyboardButton(text="🔔 PRICE & INFO"),KeyboardButton(text="🧬 REFER & EARN")],[KeyboardButton(text="📦 MY ORDER"),KeyboardButton(text="📜 HISTORY")]]
  if admin: rows.append([KeyboardButton(text="Admin Panel")])
  return ReplyKeyboardMarkup(keyboard=styled_reply_rows(rows),resize_keyboard=True)
 def order_keyboard(option_rows,admin=False):
@@ -273,7 +273,7 @@ async def handle_order_menu(m:Message,state:FSMContext):
  if choice.startswith("📌 "): choice=choice[2:].strip()
  if choice=="⬅️ MAIN MENU":
   await state.clear(); await m.answer("Main Menu",reply_markup=keyboard(m.from_user.id in ADMINS)); return True
- routes={"💸 MONEY":account,"💰 DEPOSIT":None,"🎧 SUPPORT":support,"🔔 PRICE & INFO":price_info,"🧬 REFER & EARN":None,"📦 MY ORDER":orders,"Admin Panel":admin}
+ routes={"💸 MONEY":account,"💰 DEPOSIT":None,"🎧 SUPPORT":support,"🔔 PRICE & INFO":price_info,"🧬 REFER & EARN":None,"📦 MY ORDER":orders,"📜 HISTORY":history,"Admin Panel":admin}
  if choice=="🛒 NEW ORDER":
   await state.clear(); await services(m,state); return True
  if choice not in routes: return False
@@ -501,6 +501,46 @@ async def orders(m:Message):
  if not rows: return await m.answer(" এখনো কোনো Order নেই।")
  labels={"pending_manual":"Pending review","processing":"Processing","completed":"Completed","cancelled":"Cancelled"}
  await m.answer(" <b>My Recent Orders</b>\n━━━━━━━━━━━━━━━━━━━━\n"+"\n".join(f" #{o.provider_order_id or o.id} · {o.quantity} units · {Decimal(o.total):.2f} BDT · {labels.get(o.status,o.status)}" for o in rows),parse_mode="HTML")
+async def build_history_page(user_id:int,page:int):
+ page=max(0,page); page_size=5
+ async with Session() as s:
+  deposits=(await s.scalars(select(Deposit).where(Deposit.user_id==user_id).order_by(Deposit.created_at.desc(),Deposit.id.desc()))).all()
+  orders_rows=(await s.scalars(select(Order).where(Order.user_id==user_id).order_by(Order.created_at.desc(),Order.id.desc()))).all()
+  checkouts=(await s.scalars(select(DepositCheckout).where(DepositCheckout.deposit_id.in_([d.id for d in deposits])))).all() if deposits else []
+  checkout_by_deposit={x.deposit_id:x for x in checkouts}
+  services_by_id={}
+  for o in orders_rows:
+   if o.service_id not in services_by_id: services_by_id[o.service_id]=await s.get(Service,o.service_id)
+ events=[]
+ for d in deposits: events.append((d.created_at,"deposit",d,checkout_by_deposit.get(d.id)))
+ for o in orders_rows: events.append((o.created_at,"order",o,services_by_id.get(o.service_id)))
+ events.sort(key=lambda x:(x[0] or datetime.min,getattr(x[2],"id",0)),reverse=True)
+ total_pages=max(1,(len(events)+page_size-1)//page_size); page=min(page,total_pages-1)
+ selected=events[page*page_size:(page+1)*page_size]
+ lines=["📜 সম্পূর্ণ Transaction History","━━━━━━━━━━━━━━━━━━━━"]
+ if not selected: lines.append("📭 এখনো কোনো Deposit বা Order History নেই।")
+ for created,kind,row,extra in selected:
+  stamp=created.strftime("%d-%m-%Y %H:%M") if created else "সময় সংরক্ষিত নেই"
+  if kind=="deposit":
+   ck=extra
+   lines.extend([f"💳 Deposit ID: #{row.id}",f"💰 Amount: {Decimal(row.amount):.2f} BDT",f"📌 Status: {str(row.status).replace('_',' ').title()}",f"🏦 Method: {(ck.method if ck and ck.method else row.method or 'N/A')}",f"🧾 TrxID: {(ck.trx_id if ck and ck.trx_id else 'Not submitted')}",f"🕒 Date: {stamp}","━━━━━━━━━━━━━━━━━━━━"])
+  else:
+   svc=extra
+   lines.extend([f"🛒 Order ID: {row.provider_order_id or row.id}",f"🔖 Local Reference: #{row.id}",f"📦 Service: {svc.name if svc else 'Service unavailable'}",f"🔢 Quantity: {row.quantity}",f"💰 Paid: {Decimal(row.total):.2f} BDT",f"📌 Status: {str(row.status).replace('_',' ').title()}",f"🕒 Date: {stamp}","━━━━━━━━━━━━━━━━━━━━"])
+ lines.append(f"📄 Page {page+1}/{total_pages} · Total Records: {len(events)}")
+ nav=[]
+ if page>0: nav.append(("⬅️ Previous",f"history:{page-1}"))
+ if page<total_pages-1: nav.append(("➡️ Next",f"history:{page+1}"))
+ return "\\n".join(lines),inline([nav]) if nav else None
+async def history(m:Message):
+ body,markup=await build_history_page(m.from_user.id,0)
+ await m.answer(body,reply_markup=markup)
+async def history_page(c:CallbackQuery):
+ try: page=int(c.data.split(":",1)[1])
+ except Exception: return await c.answer("Invalid page",show_alert=True)
+ body,markup=await build_history_page(c.from_user.id,page)
+ await c.message.edit_text(body,reply_markup=markup)
+ await c.answer()
 async def get_min_deposit(s):
  setting=await s.get(SystemSetting,"min_deposit")
  return Decimal(setting.value) if setting and setting.value else Decimal("50")
@@ -1065,7 +1105,7 @@ async def main():
  dp.message.register(support,F.text.in_({"Support"," SUPPORT","🎧 SUPPORT"})); dp.message.register(refer,F.text.in_({"Refer"," REFER & EARN","🧬 REFER & EARN"}))
  dp.message.register(orders,F.text.in_({"My Order"," MY ORDER","📦 MY ORDER"})); dp.message.register(price_info,F.text.in_({" PRICE & INFO","🔔 PRICE & INFO"})); dp.message.register(admin,F.text.in_({"Admin Panel","📌 Admin Panel"}))
  dp.callback_query.register(category,F.data.startswith("cat:") | F.data.startswith("group:")); dp.callback_query.register(choose_service,F.data.startswith("svc:"))
- dp.callback_query.register(admin_action,F.data.startswith("adm:")); dp.callback_query.register(select_service_category,F.data.startswith("svcaddcat:")); dp.callback_query.register(deposit_review,F.data.startswith("dapprove:") | F.data.startswith("dreject:")); dp.callback_query.register(order_confirm,F.data=="order:confirm"); dp.callback_query.register(order_cancel,F.data=="order:cancel"); dp.callback_query.register(order_status_action,F.data.startswith("orderstatus:"))
+ dp.callback_query.register(admin_action,F.data.startswith("adm:")); dp.callback_query.register(select_service_category,F.data.startswith("svcaddcat:")); dp.callback_query.register(deposit_review,F.data.startswith("dapprove:") | F.data.startswith("dreject:")); dp.callback_query.register(order_confirm,F.data=="order:confirm"); dp.callback_query.register(order_cancel,F.data=="order:cancel"); dp.callback_query.register(order_status_action,F.data.startswith("orderstatus:")); dp.callback_query.register(history_page,F.data.startswith("history:"))
  dp.message.register(quantity,Steps.qty); dp.message.register(target,Steps.target); dp.message.register(deposit_amount,Steps.deposit)
  dp.message.register(add_category,Steps.category); dp.message.register(add_provider_server,Steps.add_server); dp.message.register(provider_url_input,Steps.provider_url); dp.message.register(provider_key_input,Steps.provider_key); dp.message.register(provider_markup_input,Steps.provider_markup); dp.message.register(service_name,Steps.service_name); dp.message.register(service_price,Steps.service_price); dp.message.register(edit_service_name,Steps.edit_service_name); dp.message.register(edit_service_price,Steps.edit_service_price); dp.message.register(add_service,Steps.service); dp.message.register(delete_category,Steps.deletecat); dp.message.register(set_min_deposit,Steps.min_deposit); dp.message.register(add_payment_method,Steps.payment_method); dp.message.register(set_payment_number,Steps.payment_number)
  import uvicorn
