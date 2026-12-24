@@ -96,7 +96,7 @@ class Steps(StatesGroup):
 engine=None
 Session=None
 def clean_emoji(value):
- return "".join(ch for ch in str(value) if not unicodedata.category(ch).startswith("S") or unicodedata.category(ch)=="Sc")
+ return str(value).replace("\\\\n", "\\n")
 def clean_markup(markup):
  if isinstance(markup, ReplyKeyboardMarkup):
   rows=[[button.model_copy(update={"text":clean_emoji(button.text)}) for button in row] for row in markup.keyboard]
