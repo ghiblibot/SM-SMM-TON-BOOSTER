@@ -1,4 +1,13 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <queries>
+        <package android:name="com.bKash.customerapp" />
+        <package android:name="com.konasl.nagad" />
+        <package android:name="com.dbbl.mbs.apps.main" />
+        <package android:name="bd.com.upay.customer" />
+        <package android:name="com.binance.dev" />
+        <package android:name="com.bybit.app" />
+    </queries>
+
     <application
         android:allowBackup="false"
         android:label="SM Team Deposit Gateway"
