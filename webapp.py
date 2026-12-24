@@ -118,7 +118,7 @@ async def _rpc(method,params):
         return payload.get("result")
     return await asyncio.to_thread(call)
 
-async def _verify_bep20(tx_hash,wallet,quote_block):
+async def _verify_bep20(tx_hash,wallet,quote_block,quoted_at,expires_at,required_amount):
     if not re.fullmatch(r"0x[a-fA-F0-9]{64}",tx_hash): return None
     try:
         chain=await _rpc("eth_chainId",[])
@@ -127,6 +127,10 @@ async def _verify_bep20(tx_hash,wallet,quote_block):
         if not receipt or receipt.get("status")!="0x1": return None
         latest=await _rpc("eth_blockNumber",[])
         if int(receipt["blockNumber"],16)<=int(quote_block or 0) or int(latest,16)-int(receipt["blockNumber"],16)<12: return None
+        block=await _rpc("eth_getBlockByNumber",[receipt["blockNumber"],False])
+        if not block or not quoted_at or not expires_at: return None
+        mined_at=datetime.fromtimestamp(int(block["timestamp"],16),tz=timezone.utc)
+        if mined_at < quoted_at or mined_at > expires_at: return None
         recipient="0x"+wallet.lower().removeprefix("0x").rjust(40,"0")
         received=Decimal("0")
         for item in receipt.get("logs",[]):
@@ -134,7 +138,7 @@ async def _verify_bep20(tx_hash,wallet,quote_block):
             if item.get("address","").lower()!=USDT_BEP20_CONTRACT or len(topics)<3 or topics[0].lower()!=TRANSFER_TOPIC: continue
             if "0x"+topics[2][-40:].lower()!=recipient: continue
             received += Decimal(int(item.get("data","0x0"),16))/Decimal(10**18)
-        return received if received>0 else None
+        return (received,mined_at) if received>=Decimal(required_amount) else None
     except Exception as exc:
         log.warning("BEP20 check temporarily failed: %s",str(exc)[:160])
         return None
@@ -153,10 +157,18 @@ async def usdt_quote(token:str):
         if str(chain).lower()!="0x38": raise HTTPException(503,"BSC mainnet RPC unavailable")
         quote_block=await _rpc("eth_blockNumber",[])
         requested=Decimal(d.amount)
-        amount=(requested/rate).quantize(Decimal("0.000001"),rounding=ROUND_DOWN)
-        ck.method="usdt"; ck.crypto_rate=rate; ck.crypto_usdt_amount=amount; ck.crypto_wallet_address=wallet; ck.crypto_requested_bdt=requested; ck.crypto_quote_block=int(quote_block,16); ck.status="quoted"
+        base_amount=(requested/rate).quantize(Decimal("0.000001"),rounding=ROUND_DOWN)
+        now=datetime.now(timezone.utc); expires=now+__import__("datetime").timedelta(minutes=10)
+        active=(await s.scalars(select(DepositCheckout.crypto_usdt_amount).where(DepositCheckout.method=="usdt",DepositCheckout.status.in_(["quoted","pending_review"]),DepositCheckout.crypto_expires_at>now))).all()
+        occupied={Decimal(v) for v in active if v is not None}
+        amount=base_amount
+        for _ in range(10000):
+            if amount not in occupied: break
+            amount+=Decimal("0.000001")
+        else: raise HTTPException(503,"এই মুহূর্তে unique USDT amount তৈরি করা যাচ্ছে না।")
+        ck.method="usdt"; ck.crypto_rate=rate; ck.crypto_usdt_amount=amount; ck.crypto_wallet_address=wallet; ck.crypto_requested_bdt=requested; ck.crypto_quote_block=int(quote_block,16); ck.crypto_quoted_at=now; ck.crypto_expires_at=expires; ck.status="quoted"
         await s.commit()
-        return {"network":"BEP20","requested_bdt":str(requested),"usd_bdt_rate":str(rate),"usdt_amount":str(amount),"wallet_address":wallet,"warning":"শুধু BNB Smart Chain (BEP20) নেটওয়ার্কে USDT পাঠাবেন।"}
+        return {"network":"BEP20","requested_bdt":str(requested),"usd_bdt_rate":str(rate),"usdt_amount":str(amount),"wallet_address":wallet,"expires_at":expires.isoformat(),"valid_for_seconds":600,"warning":"শুধু BNB Smart Chain (BEP20) নেটওয়ার্কে USDT পাঠাবেন।"}
 
 @app.post("/api/checkout/{token}/usdt-submit")
 async def usdt_submit(token:str,payload:dict):
@@ -173,6 +185,7 @@ async def usdt_submit(token:str,payload:dict):
         d=await s.get(Deposit,ck.deposit_id)
         if not d or d.status not in ("pending_payment","awaiting_gateway"): raise HTTPException(409,"Deposit request is no longer open")
         if await s.scalar(select(DepositCheckout).where(DepositCheckout.trx_id==tx)): raise HTTPException(409,"এই TXID আগে জমা হয়েছে।")
+        if not ck.crypto_expires_at or not ck.crypto_quoted_at: raise HTTPException(409,"USDT quote expired. নতুন quote তৈরি করুন।")
         ck.trx_id=tx; ck.crypto_proof_image=proof; ck.status="pending_review"; d.method="usdt"; d.status="pending_review"
         await s.commit()
         admin_ids={int(v) for v in os.getenv("ADMIN_IDS","").split(",") if v.strip().isdigit()}
@@ -212,11 +225,12 @@ async def crypto_deposit_poller(bot):
         try:
             async with Session() as s:
                 pairs=(await s.execute(select(DepositCheckout,Deposit).join(Deposit,Deposit.id==DepositCheckout.deposit_id).where(DepositCheckout.method=="usdt",DepositCheckout.status=="pending_review",DepositCheckout.trx_id.is_not(None)).limit(40))).all()
-                jobs=[(ck.id,d.id,d.user_id,ck.trx_id,ck.crypto_wallet_address,ck.crypto_rate,ck.crypto_requested_bdt,ck.crypto_quote_block) for ck,d in pairs]
-            for ckid,did,uid,tx,wallet,rate,requested,quote_block in jobs:
+                jobs=[(ck.id,d.id,d.user_id,ck.trx_id,ck.crypto_wallet_address,ck.crypto_rate,ck.crypto_requested_bdt,ck.crypto_quote_block,ck.crypto_quoted_at,ck.crypto_expires_at,ck.crypto_usdt_amount) for ck,d in pairs]
+            for ckid,did,uid,tx,wallet,rate,requested,quote_block,quoted_at,expires_at,required_amount in jobs:
                 if not wallet or not rate or not requested: continue
-                received=await _verify_bep20(tx,wallet,quote_block)
-                if received is None: continue
+                verification=await _verify_bep20(tx,wallet,quote_block,quoted_at,expires_at,required_amount)
+                if verification is None: continue
+                received,mined_at=verification
                 notice=None
                 async with Session() as s:
                     ck=await s.scalar(select(DepositCheckout).where(DepositCheckout.id==ckid).with_for_update())
