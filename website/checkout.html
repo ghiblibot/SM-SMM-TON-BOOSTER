@@ -31,7 +31,7 @@ body.gateway-bkash{background:linear-gradient(145deg,#e2136e,#b90d58 58%,#f04b91
 <p>আপনার পছন্দের পেমেন্ট মাধ্যম নির্বাচন করুন</p><div class="methods" id="methods"></div>
 <section id="instructions" class="panel hidden">
 <button id="backMethods" type="button" class="copy" style="margin-bottom:12px">← পেমেন্ট মেথড পরিবর্তন</button><h3 id="methodTitle" style="margin:0 0 8px"></h3>
-<div class="warning"><b>পেমেন্ট সম্পন্ন করার আগে নির্দেশনাগুলো মনোযোগ দিয়ে পড়ুন</b><br>আপনার নির্ধারিত ডিপোজিটের পরিমাণ <b id="exactAmount"></b> নির্বাচন করেছেন। এর সঙ্গে হুবহু মিল রেখে টাকা পাঠান। নির্ধারিত পেমেন্ট মাধ্যম ও নির্দেশনা অনুসরণ করুন। ভুল পরিমাণ বা ভুল মাধ্যমে পাঠানো অর্থ যাচাইয়ে বিলম্ব হতে পারে।</div>
+<div class="warning" id="generalPaymentWarning"><b>পেমেন্ট সম্পন্ন করার আগে নির্দেশনাগুলো মনোযোগ দিয়ে পড়ুন</b><br>আপনার নির্ধারিত ডিপোজিটের পরিমাণ <b id="exactAmount"></b> নির্বাচন করেছেন। এর সঙ্গে হুবহু মিল রেখে টাকা পাঠান। নির্ধারিত পেমেন্ট মাধ্যম ও নির্দেশনা অনুসরণ করুন। ভুল পরিমাণ বা ভুল মাধ্যমে পাঠানো অর্থ যাচাইয়ে বিলম্ব হতে পারে।</div>
 <div id="paymentTypes" class="hidden">
 <p style="margin-bottom:7px"><b>Nagad লেনদেনের ধরন নির্বাচন করুন</b></p>
 <label class="type-option"><input type="radio" name="paymentType" value="send_money" checked> Send Money</label>
@@ -76,7 +76,7 @@ function renderDetails(x){selected=x;document.body.classList.remove('gateway-bka
  $('methodTitle').textContent=x.name+' Payment';
  $('number').textContent=x.number;
  $('paymentTypes').classList.toggle('hidden',!ng);
- $('bkashRule').classList.toggle('hidden',ng || x.method==='usdt');
+ $('bkashRule').classList.toggle('hidden',ng || x.method==='usdt');$('generalPaymentWarning').classList.toggle('hidden',x.method==='usdt');
  if(!bk && !ng && x.method!=='usdt'){$('bkashRule').textContent=x.name+'-এ শুধুমাত্র Send Money করবেন।';$('bkashRule').classList.remove('hidden')}
 }
 $('backMethods').onclick=()=>{location.href=location.pathname};
