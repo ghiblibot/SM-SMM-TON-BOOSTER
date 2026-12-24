@@ -374,6 +374,42 @@ async def admin_deposit_detail(deposit_id:int):
             "checkout_status":ck.status if ck else None
         }
 
+@app.post("/api/admin/deposits/{deposit_id}/decision",dependencies=[Depends(admin_auth)])
+async def admin_deposit_decision(deposit_id:int,payload:dict):
+    action=str(payload.get("action","")).lower().strip()
+    if action not in ("approve","reject"): raise HTTPException(400,"Action must be approve or reject")
+    async with Session() as s:
+        d=await s.scalar(select(Deposit).where(Deposit.id==deposit_id).with_for_update())
+        if not d: raise HTTPException(404,"Deposit not found")
+        if d.status!="pending_review": raise HTTPException(409,"Only pending-review deposits can be processed")
+        ck=await s.scalar(select(DepositCheckout).where(DepositCheckout.deposit_id==d.id).with_for_update())
+        u=await s.scalar(select(User).where(User.id==d.user_id).with_for_update())
+        if not u: raise HTTPException(404,"Customer account not found")
+        if action=="approve":
+            if ck and ck.trx_id:
+                duplicate=await s.scalar(select(Deposit.id).where(Deposit.provider_payment_id==ck.trx_id,Deposit.id!=d.id))
+                if duplicate: raise HTTPException(409,"This transaction ID was already credited to another deposit")
+            before=Decimal(u.balance or 0)
+            credited=Decimal(d.amount).quantize(Decimal("0.01"))
+            if credited<=0: raise HTTPException(400,"Invalid deposit amount")
+            u.balance=before+credited
+            d.status="approved"
+            if ck and ck.trx_id and not d.provider_payment_id: d.provider_payment_id=ck.trx_id
+            if u.referred_by:
+                parent=await s.scalar(select(User).where(User.id==u.referred_by).with_for_update())
+                if parent:
+                    reward=(credited*Decimal("0.05")).quantize(Decimal("0.01"))
+                    parent.balance=Decimal(parent.balance or 0)+reward
+                    parent.referral_rewards=Decimal(parent.referral_rewards or 0)+reward
+            if ck: ck.status="approved"
+            final_balance=u.balance
+        else:
+            d.status="rejected"
+            if ck: ck.status="rejected"
+            credited=Decimal("0"); final_balance=Decimal(u.balance or 0)
+        await s.commit()
+    return {"ok":True,"order_id":deposit_id,"status":d.status,"credited":str(credited),"customer_balance":str(final_balance)}
+
 @app.get("/api/admin/payment-configs",dependencies=[Depends(admin_auth)])
 async def get_payment_configs():
     async with Session() as s:
