@@ -153,7 +153,7 @@ async def services(m:Message,state:FSMContext):
   cats=(await s.scalars(select(Category).where(Category.active.is_(True),Category.kind!="topup").order_by(Category.id))).all()
  if not cats: return await m.answer("No service categories available yet.",reply_markup=keyboard(m.from_user.id in ADMINS))
  await state.set_state(Steps.order_category)
- await m.answer("🛒 NEW ORDER\\nনিচের মেনু থেকে ক্যাটাগরি নির্বাচন করুন।",reply_markup=order_keyboard([[KeyboardButton(text=c.name)] for c in cats],m.from_user.id in ADMINS))
+ await m.answer("🛒 NEW ORDER\\nনিচের মেনু থেকে ক্যাটাগরি নির্বাচন করুন।",reply_markup=order_keyboard([[KeyboardButton(text=c.name)] for c in cats]+[[KeyboardButton(text="⬅️ MAIN MENU")]],m.from_user.id in ADMINS))
 async def order_category_text(m:Message,state:FSMContext):
  if await handle_order_menu(m,state): return
  name=(m.text or "").strip()
