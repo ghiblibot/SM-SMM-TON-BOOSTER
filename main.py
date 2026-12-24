@@ -256,7 +256,8 @@ async def health_server():
  log.info("Health server listening on port %s",os.getenv("PORT","10000"))
  return server
 async def main():
- global engine,Session
+ global engine,Session,TOKEN
+ health=await health_server()
  if not DB: raise RuntimeError("DATABASE_URL missing")
  engine=create_async_engine(DB,pool_pre_ping=True)
  Session=async_sessionmaker(engine,expire_on_commit=False)
@@ -266,7 +267,6 @@ async def main():
   while not os.getenv("BOT_TOKEN","").strip(): await asyncio.sleep(30)
   TOKEN=os.getenv("BOT_TOKEN","").strip()
  bot=Bot(TOKEN); dp=Dispatcher()
- health=await health_server()
  dp.message.register(start,CommandStart()); dp.message.register(cancel,Command("cancel"))
  dp.message.register(rename_category,Command("renamecat")); dp.message.register(rename_service,Command("renameservice"))
  dp.message.register(set_price,Command("setprice")); dp.message.register(toggle_service,Command("toggleservice"))
