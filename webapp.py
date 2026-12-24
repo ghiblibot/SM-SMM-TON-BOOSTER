@@ -38,6 +38,17 @@ async def seed_cpm():
         svc=await s.scalar(select(Service).where(Service.category_id==cat.id,Service.name=="CPM Campaign"))
         if svc is None:
             s.add(Service(category_id=cat.id,name="CPM Campaign",price_per_1000=Decimal("0"),active=True))
+        # Seed manual payment methods from Render environment variables.
+        for method, env_key in (("bkash", "PAYMENT_BKASH_NUMBER"), ("nagad", "PAYMENT_NAGAD_NUMBER")):
+            number = os.getenv(env_key, "").strip()
+            if number:
+                row = await s.scalar(select(PaymentConfig).where(PaymentConfig.method == method))
+                if row is None:
+                    s.add(PaymentConfig(method=method, number=number, account_name="Personal", active=True))
+                else:
+                    row.number = number
+                    row.account_name = "Personal"
+                    row.active = True
         await s.commit()
 
 @app.post("/api/cpm/quote")
