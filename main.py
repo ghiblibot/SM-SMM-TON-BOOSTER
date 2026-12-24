@@ -161,10 +161,11 @@ async def sync_smmrx_catalog():
   for v in old:
    if v.provider_service_id not in incoming: v.active=False
   setting=await s.get(SystemSetting,"provider_markup")
-  markup=Decimal(setting.value) if setting and setting.value else Decimal("2")
+  markup=Decimal("2")
+  usd_bdt=Decimal(os.getenv("SMMRX_USD_BDT_RATE","124.91"))
   for pid,name,cat,rate,mn,mx in rows:
    v=await s.scalar(select(Service).where(Service.provider_server_id==server.id,Service.provider_service_id==pid))
-   price=(rate+markup).quantize(Decimal("0.0001"))
+   price=(rate*usd_bdt+markup).quantize(Decimal("0.0001"))
    if v is None:
     v=Service(category_id=catmap[cat].id,name=name,price_per_1000=price,pricing_type="per_1000",min_quantity=mn,max_quantity=mx,active=True,provider_service_id=pid,provider_server_id=server.id); s.add(v)
    else:
