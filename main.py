@@ -247,7 +247,6 @@ async def health_server():
  return server
 async def main():
  global engine,Session,TOKEN
- health=await health_server()
  if not DB: raise RuntimeError("DATABASE_URL missing")
  engine=create_async_engine(DB,pool_pre_ping=True)
  Session=async_sessionmaker(engine,expire_on_commit=False)
@@ -269,8 +268,15 @@ async def main():
  dp.callback_query.register(admin_action,F.data.startswith("adm:"))
  dp.message.register(quantity,Steps.qty); dp.message.register(target,Steps.target); dp.message.register(deposit_amount,Steps.deposit)
  dp.message.register(add_category,Steps.category); dp.message.register(add_service,Steps.service); dp.message.register(delete_category,Steps.deletecat)
- try: await dp.start_polling(bot)
+ import uvicorn
+ from webapp import app as website_app
+ config=uvicorn.Config(website_app,host="0.0.0.0",port=int(os.getenv("PORT","10000")),log_level="info")
+ server=uvicorn.Server(config)
+ web_task=asyncio.create_task(server.serve(),name="website")
+ try:
+  await dp.start_polling(bot)
  finally:
-  health.close(); await health.wait_closed()
+  server.should_exit=True
+  await web_task
   await bot.session.close(); await engine.dispose()
 if __name__=="__main__": asyncio.run(main())
