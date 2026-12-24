@@ -1,4 +1,4 @@
-import asyncio, logging, os
+import asyncio, logging, os, secrets
 from decimal import Decimal, InvalidOperation
 from datetime import datetime
 from aiogram import Bot, Dispatcher, F
@@ -56,6 +56,22 @@ class Deposit(Base):
  provider_payment_id:Mapped[str|None]=mapped_column(String(160),unique=True,nullable=True)
  status:Mapped[str]=mapped_column(String(32),default="awaiting_gateway")
  created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now())
+class PaymentConfig(Base):
+ __tablename__="payment_configs"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True,autoincrement=True)
+ method:Mapped[str]=mapped_column(String(20),unique=True)
+ number:Mapped[str]=mapped_column(String(40),default="")
+ account_name:Mapped[str]=mapped_column(String(120),default="")
+ active:Mapped[bool]=mapped_column(Boolean,default=False)
+class DepositCheckout(Base):
+ __tablename__="deposit_checkouts"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True,autoincrement=True)
+ deposit_id:Mapped[int]=mapped_column(ForeignKey("deposits.id",ondelete="CASCADE"),unique=True)
+ token:Mapped[str]=mapped_column(String(96),unique=True,index=True)
+ method:Mapped[str|None]=mapped_column(String(20),nullable=True)
+ trx_id:Mapped[str|None]=mapped_column(String(100),unique=True,nullable=True)
+ sender_phone:Mapped[str|None]=mapped_column(String(30),nullable=True)
+ status:Mapped[str]=mapped_column(String(32),default="choose_method")
 class TelegramAccount(Base):
  __tablename__="telegram_accounts"
  id:Mapped[int]=mapped_column(Integer,primary_key=True,autoincrement=True)
@@ -130,20 +146,48 @@ async def deposit_amount(m:Message,state:FSMContext):
  except (InvalidOperation,ValueError):
   return await m.answer("❌ সঠিক Amount লিখুন। Minimum Deposit: 10.00 BDT\nExample: 100")
  async with Session() as s:
-  row=Deposit(user_id=m.from_user.id,amount=a.quantize(Decimal("0.01")),method="gateway_pending",status="awaiting_gateway")
+  row=Deposit(user_id=m.from_user.id,amount=a.quantize(Decimal("0.01")),method="manual",status="pending_payment")
   s.add(row)
+  await s.flush()
+  checkout=DepositCheckout(deposit_id=row.id,token=secrets.token_urlsafe(32),status="choose_method")
+  s.add(checkout)
   await s.commit()
-  await s.refresh(row)
  await state.clear()
  amount_text=f"{a.quantize(Decimal('0.01')):.2f}"
- await m.answer("🧾 Payment Request Created\n━━━━━━━━━━━━━━━━━━━━\n🆔 Payment ID: \n#" + str(row.id) + "\n\n💰 Amount: " + amount_text + " BDT\n\n⏳ Status: Awaiting payment gateway setup\n\nPAY NOW এখনো চালু হয়নি। অনুমোদিত payment gateway সংযুক্ত হলে এই Payment ID দিয়ে checkout চালু হবে। এখনো কোনো টাকা কাটা হয়নি এবং balance-এ কোনো টাকা যোগ হয়নি।",reply_markup=keyboard(m.from_user.id in ADMINS))
+ base=os.getenv("PUBLIC_BASE_URL","").rstrip("/")
+ checkout_url=f"{base}/checkout/{checkout.token}" if base else ""
+ await m.answer(f"🧾 <b>Deposit Request Created</b>\n━━━━━━━━━━━━━━━━━━━━\n🆔 Payment ID: <code>#{row.id}</code>\n💰 Amount: <b>{amount_text} BDT</b>\n\n👇 নিচের PAY NOW বাটনে চাপুন।\nটাকা পাঠানোর পর TrxID জমা দিন। Admin যাচাই করে Approve করলে ব্যালেন্স যোগ হবে।",parse_mode="HTML",reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="💳 PAY NOW",url=checkout_url)]]) if checkout_url else keyboard(m.from_user.id in ADMINS))
 async def admin(m:Message):
  if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
- await m.answer("Admin Panel",reply_markup=inline([[("Add Category","adm:addcat"),("List Categories","adm:cats")],[("Add Service","adm:addsvc"),("List Services","adm:svcs")],[("Delete Category","adm:delcat")]]))
+ await m.answer("🛠️ <b>SM SMM BOOSTER — Admin Panel</b>",parse_mode="HTML",reply_markup=inline([[("💳 Pending Deposits","adm:deposits")],[("➕ Add Category","adm:addcat"),("📂 Categories","adm:cats")],[("➕ Add Service","adm:addsvc"),("📋 Services","adm:svcs")],[("🗑️ Delete Category","adm:delcat")]]))
+async def deposit_review(c:CallbackQuery):
+ if c.from_user.id not in ADMINS: return await c.answer("Unauthorized",show_alert=True)
+ action,raw=c.data.split(":",1); dep_id=int(raw)
+ async with Session() as s:
+  d=await s.get(Deposit,dep_id)
+  if not d: await c.answer("Deposit not found",show_alert=True); return
+  if d.status!="pending_review": await c.answer("Already processed",show_alert=True); return
+  if action=="dapprove":
+   u=await s.get(User,d.user_id)
+   if not u: await c.answer("User not found",show_alert=True); return
+   u.balance=Decimal(u.balance or 0)+Decimal(d.amount); d.status="approved"
+  else: d.status="rejected"
+  await s.commit(); user_id=d.user_id; amount=d.amount; status=d.status
+ await c.message.edit_text(f"Deposit #{dep_id} — {status.upper()} · {amount} BDT")
+ try: await c.bot.send_message(user_id,f"{'✅' if status=='approved' else '❌'} Deposit #{dep_id} {status.upper()}\nAmount: {amount} BDT" + ("\nBalance updated." if status=="approved" else ""))
+ except Exception: pass
+ await c.answer("Done")
 async def admin_action(c:CallbackQuery,state:FSMContext):
  if c.from_user.id not in ADMINS: return await c.answer("Unauthorized",show_alert=True)
  a=c.data.split(":")[1]
- if a=="addcat": await state.set_state(Steps.category); await c.message.answer("Send category name.")
+ if a=="deposits":
+  async with Session() as s: xs=(await s.scalars(select(Deposit).where(Deposit.status=="pending_review").order_by(Deposit.id))).all()
+  if not xs: await c.message.answer("✅ No pending deposits.")
+  for d in xs:
+   async with Session() as s: ck=await s.scalar(select(DepositCheckout).where(DepositCheckout.deposit_id==d.id))
+   trx=ck.trx_id if ck else "not provided"
+   await c.message.answer(f"💳 Pending Deposit #{d.id}\nUser: {d.user_id}\nAmount: {d.amount} BDT\nMethod: {d.method}\nTrxID: {trx}",reply_markup=inline([[('✅ Approve',f'dapprove:{d.id}'),('❌ Reject',f'dreject:{d.id}')]]))
+ elif a=="addcat": await state.set_state(Steps.category); await c.message.answer("Send category name.")
  elif a=="addsvc":
   async with Session() as s: cats=(await s.scalars(select(Category).order_by(Category.id))).all()
   if not cats: await c.message.answer("Create a category first.")
@@ -283,7 +327,7 @@ async def main():
  dp.message.register(support,F.text=="Support"); dp.message.register(refer,F.text=="Refer")
  dp.message.register(orders,F.text=="My Order"); dp.message.register(admin,F.text=="Admin Panel")
  dp.callback_query.register(category,F.data.startswith("cat:")); dp.callback_query.register(choose_service,F.data.startswith("svc:"))
- dp.callback_query.register(admin_action,F.data.startswith("adm:"))
+ dp.callback_query.register(admin_action,F.data.startswith("adm:")); dp.callback_query.register(deposit_review,F.data.startswith("dapprove:") | F.data.startswith("dreject:"))
  dp.message.register(quantity,Steps.qty); dp.message.register(target,Steps.target); dp.message.register(deposit_amount,Steps.deposit)
  dp.message.register(add_category,Steps.category); dp.message.register(add_service,Steps.service); dp.message.register(delete_category,Steps.deletecat)
  import uvicorn
