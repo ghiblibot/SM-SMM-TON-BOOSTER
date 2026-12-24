@@ -549,7 +549,11 @@ async def deposit_review(c:CallbackQuery):
   if action=="dapprove":
    u=await s.get(User,d.user_id)
    if not u: await c.answer("User not found",show_alert=True); return
-   u.balance=Decimal(u.balance or 0)+Decimal(d.amount); d.status="approved"
+   previous_balance=Decimal(u.balance or 0)
+   added_amount=Decimal(d.amount)
+   u.balance=previous_balance+added_amount
+   current_balance=u.balance
+   d.status="approved"
    if u.referred_by:
     parent=await s.get(User,u.referred_by)
     if parent:
@@ -562,7 +566,7 @@ async def deposit_review(c:CallbackQuery):
  await c.message.edit_text(f"Deposit #{dep_id} — {status.upper()} · {amount} BDT")
  try:
   if status=="approved":
-   await c.bot.send_message(user_id,f"✅ Deposit Confirmed!\\n🧾 Deposit ID: #{dep_id}\\n💰 Amount: {amount} BDT\\n🎉 আপনার Balance-এ টাকা যোগ হয়েছে।")
+   await c.bot.send_message(user_id,f"✅ **ডিপোজিট সফলভাবে যোগ হয়েছে!**\\n\\n👤 **ইউজার আইডি:** {user_id}\\n💰 **যোগ করা হয়েছে: {Decimal(amount):.2f} BDT**\\n\\n📌 **আগের ব্যালেন্স: {previous_balance:.2f} BDT**\\n📌 **বর্তমান ব্যালেন্স: {current_balance:.2f} BDT**\\n━━━━━━━━━━━━━━━━━━\\n🔐 **𝐀𝐝𝐦𝐢𝐧 𝐓𝐫𝐚𝐧𝐬𝐚𝐜𝐭𝐢𝐨𝐧 𝐂𝐨𝐦𝐩𝐥𝐞𝐭𝐞𝐝**",parse_mode="Markdown")
   else:
    await c.bot.send_message(user_id,f"❌ Deposit Rejected\\n🧾 Deposit ID: #{dep_id}\\n💰 Amount: {amount} BDT\\n📩 প্রয়োজনে Support-এ যোগাযোগ করুন।")
  except Exception: pass
