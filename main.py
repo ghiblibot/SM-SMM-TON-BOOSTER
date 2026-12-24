@@ -7,7 +7,7 @@ from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import Message, CallbackQuery, ReplyKeyboardMarkup, KeyboardButton, InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.types import Message, CallbackQuery, Update, ReplyKeyboardMarkup, KeyboardButton, InlineKeyboardMarkup, InlineKeyboardButton
 from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, Numeric, String, Text, func, select
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -1127,7 +1127,32 @@ async def main():
  dp.message.register(quantity,Steps.qty); dp.message.register(target,Steps.target); dp.message.register(deposit_amount,Steps.deposit)
  dp.message.register(add_category,Steps.category); dp.message.register(add_provider_server,Steps.add_server); dp.message.register(provider_url_input,Steps.provider_url); dp.message.register(provider_key_input,Steps.provider_key); dp.message.register(provider_markup_input,Steps.provider_markup); dp.message.register(service_name,Steps.service_name); dp.message.register(service_price,Steps.service_price); dp.message.register(edit_service_name,Steps.edit_service_name); dp.message.register(edit_service_price,Steps.edit_service_price); dp.message.register(add_service,Steps.service); dp.message.register(delete_category,Steps.deletecat); dp.message.register(set_min_deposit,Steps.min_deposit); dp.message.register(add_payment_method,Steps.payment_method); dp.message.register(set_payment_number,Steps.payment_number)
  import uvicorn
+ from fastapi import Request, HTTPException
  from webapp import app as website_app, crypto_deposit_poller
+
+ # Use Telegram webhooks (like the Gmail Farmer bot) instead of long polling.
+ # Render provides RENDER_EXTERNAL_URL automatically for deployed web services.
+ webhook_base=(os.getenv("PUBLIC_BASE_URL") or os.getenv("RENDER_EXTERNAL_URL") or "").strip().rstrip("/")
+ if not webhook_base:
+  raise RuntimeError("PUBLIC_BASE_URL or RENDER_EXTERNAL_URL is required for Telegram webhook mode")
+ webhook_secret=os.getenv("TELEGRAM_WEBHOOK_SECRET","").strip() or secrets.token_urlsafe(32)
+
+ async def telegram_webhook(request:Request):
+  supplied=request.headers.get("X-Telegram-Bot-Api-Secret-Token","")
+  if not secrets.compare_digest(supplied,webhook_secret):
+   raise HTTPException(status_code=403,detail="Invalid webhook secret")
+  try:
+   payload=await request.json()
+   update=Update.model_validate(payload,context={"bot":bot})
+   await dp.feed_update(bot,update)
+  except HTTPException:
+   raise
+  except Exception:
+   log.exception("Telegram webhook update processing failed")
+   raise HTTPException(status_code=500,detail="Update processing failed")
+  return {"ok":True}
+
+ website_app.add_api_route("/telegram/webhook",telegram_webhook,methods=["POST"],include_in_schema=False)
  config=uvicorn.Config(website_app,host="0.0.0.0",port=int(os.getenv("PORT","10000")),log_level="info")
  server=uvicorn.Server(config)
  web_task=asyncio.create_task(server.serve(),name="website")
@@ -1135,12 +1160,28 @@ async def main():
  catalog_task=asyncio.create_task(provider_catalog_poller(),name="provider-catalog-poller")
  crypto_task=asyncio.create_task(crypto_deposit_poller(bot),name="usdt-bep20-verifier")
  try:
-  await dp.start_polling(bot)
+  # Wait until FastAPI is ready before Telegram starts delivering updates.
+  while not server.started and not web_task.done():
+   await asyncio.sleep(0.05)
+  if web_task.done():
+   await web_task
+   raise RuntimeError("Web server stopped before startup completed")
+  webhook_url=f"{webhook_base}/telegram/webhook"
+  await bot.set_webhook(
+   url=webhook_url,
+   secret_token=webhook_secret,
+   allowed_updates=dp.resolve_used_update_types(),
+   drop_pending_updates=False,
+  )
+  log.info("Telegram webhook active for @%s at %s", (await bot.get_me()).username, webhook_url)
+  await web_task
  finally:
   status_task.cancel()
   catalog_task.cancel()
   crypto_task.cancel()
   server.should_exit=True
-  await web_task
+  await asyncio.gather(status_task,catalog_task,crypto_task,return_exceptions=True)
+  if not web_task.done():
+   await web_task
   await bot.session.close(); await engine.dispose()
 if __name__=="__main__": asyncio.run(main())
