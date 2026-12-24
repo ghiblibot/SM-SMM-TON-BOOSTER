@@ -748,11 +748,11 @@ async def main():
  async with Session() as s:
   # Replace the old visible SMM categories with the user's new category set.
   new_category_names=[
-   "NEW Service Fast",
-   "Facebook Service",
-   "Telegram Service",
-   "Instagram Service",
-   "TikTok Service",
+   "🐽 NEW Service Fast",
+   "💎 Facebook Service",
+   "✈️ Telegram Service",
+   "🪪 Instagram Service",
+   "🔥 TikTok Service",
   ]
   existing=(await s.scalars(select(Category))).all()
   for cat in existing:
@@ -775,7 +775,7 @@ async def main():
    else:
     cat.kind="smm"; cat.active=True
   await s.flush()
-  telegram_cat=await s.scalar(select(Category).where(Category.name=="Telegram Service"))
+  telegram_cat=await s.scalar(select(Category).where(Category.name=="✈️ Telegram Service"))
   if telegram_cat:
    telegram_services=(await s.scalars(select(Service).where(Service.category_id==telegram_cat.id))).all()
    for item in telegram_services:
