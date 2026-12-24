@@ -197,7 +197,7 @@ async def rename_service(m:Message):
 async def set_price(m:Message):
  if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
  try: sid_s,p_s=[x.strip() for x in m.text.split(" ",1)[1].split("|",1)]; sid=int(sid_s); p=Decimal(p_s)
-  if not p.is_finite() or p<0: raise ValueError()
+ if not p.is_finite() or p<0: raise ValueError()
  except Exception: return await m.answer("Use /setprice SERVICE_ID | PRICE_PER_1000")
  async with Session() as s:
   x=await s.get(Service,sid)
