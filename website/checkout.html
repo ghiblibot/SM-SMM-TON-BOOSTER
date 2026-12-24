@@ -20,6 +20,7 @@
 .field{width:100%;padding:14px;margin:7px 0 12px;border:1px solid #cbd5e1;border-radius:10px;background:#fff;color:#172033;font:inherit}
 .btn{width:100%;padding:14px;border:0;border-radius:12px;background:linear-gradient(100deg,#5eead4,#a78bfa,#f0abfc,#5eead4);background-size:220% auto;color:#102033;font-weight:850;font-size:15px;margin-top:8px;cursor:pointer;box-shadow:0 9px 24px #8b5cf633;transition:transform .2s;animation:shimmer 5s linear infinite}.btn:active{transform:scale(.98)}
 .btn:disabled{opacity:.55;cursor:not-allowed}.hidden{display:none}#msg{margin-top:13px;line-height:1.6;overflow-wrap:anywhere}
+body.gateway-bkash{background:linear-gradient(145deg,#e2136e,#b90d58 58%,#f04b91)}body.gateway-nagad{background:linear-gradient(145deg,#ff9b24,#f36b16 58%,#ffc15b)}body.gateway-rocket{background:linear-gradient(145deg,#7626a6,#4b176f 58%,#a45bd0)}body.gateway-upay{background:linear-gradient(145deg,#ffd83d,#f4ad16 58%,#ffe987)}body.gateway-bkash:before,body.gateway-bkash:after,body.gateway-nagad:before,body.gateway-nagad:after,body.gateway-rocket:before,body.gateway-rocket:after,body.gateway-upay:before,body.gateway-upay:after{opacity:.10}body.gateway-bkash .wrap,body.gateway-nagad .wrap,body.gateway-rocket .wrap,body.gateway-upay .wrap{background:#fff;border-color:#ffffffaa;box-shadow:0 22px 70px #1114}body.gateway-bkash .panel{background:#fff5f9;border-color:#f5b5d0}body.gateway-nagad .panel{background:#fff8ef;border-color:#ffd19a}body.gateway-rocket .panel{background:#faf5ff;border-color:#d8b4fe}body.gateway-upay .panel{background:#fffdf0;border-color:#f5df83}body.gateway-bkash .panel h3{color:#be185d}body.gateway-nagad .panel h3{color:#c2410c}body.gateway-rocket .panel h3{color:#6b21a8}body.gateway-upay .panel h3{color:#854d0e}
 @media(max-width:380px){.wrap{padding:16px}.methods{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.method{padding:10px}.number{font-size:18px}}
 </style></head>
 <body><main class="wrap">
@@ -63,7 +64,7 @@ async function init(){try{
  b.append(logo,hint);b.onclick=()=>{b.style.transform='scale(.96)';setTimeout(()=>location.assign(location.pathname+'?method='+encodeURIComponent(x.method)),100)};$('methods').append(b)}
  const chosen=new URLSearchParams(location.search).get('method');if(chosen){const method=data.methods.find(x=>x.method===chosen);if(method){$('methods').classList.add('hidden');document.querySelector('#content>p').classList.add('hidden');$('instructions').classList.remove('hidden');renderDetails(method)}}
  }catch(e){$('loading').textContent=e.message}}
-function renderDetails(x){selected=x;$('instructions').classList.remove('hidden');$('msg').textContent='';
+function renderDetails(x){selected=x;document.body.classList.remove('gateway-bkash','gateway-nagad','gateway-rocket','gateway-upay');if(['bkash','nagad','rocket','upay'].includes(x.method))document.body.classList.add('gateway-'+x.method);$('instructions').classList.remove('hidden');$('msg').textContent='';
  const bk=x.method==='bkash', ng=x.method==='nagad';
  $('methodTitle').textContent=x.name+' Payment';
  $('number').textContent=x.number;
