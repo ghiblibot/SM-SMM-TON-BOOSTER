@@ -86,10 +86,15 @@ async def checkout_info(token:str):
 @app.post("/api/checkout/{token}/submit")
 async def checkout_submit(token:str,payload:dict):
     method=str(payload.get("method","")).lower().strip()
+    payment_type=str(payload.get("payment_type","")).lower().strip()
     trx=str(payload.get("trx_id","")).strip().upper()
-    phone=str(payload.get("sender_phone","")).strip()
+    phone=str(payload.get("sender_phone","")).strip().replace(" ","").replace("-","")
     if method not in ("bkash","nagad") or not trx or len(trx)>100:
         raise HTTPException(400,"Choose a payment method and enter a valid TrxID")
+    if (method=="bkash" and payment_type!="send_money") or (method=="nagad" and payment_type not in ("send_money","cash_in")):
+        raise HTTPException(400,"Select an allowed payment type")
+    if not phone or not phone.isdigit() or not 10<=len(phone)<=14:
+        raise HTTPException(400,"Enter the sender mobile number")
     async with Session() as s:
         ck=await s.scalar(select(DepositCheckout).where(DepositCheckout.token==token))
         if not ck: raise HTTPException(404,"Payment link not found")
@@ -100,7 +105,7 @@ async def checkout_submit(token:str,payload:dict):
         if not config: raise HTTPException(400,"This payment method is not available")
         if await s.scalar(select(DepositCheckout).where(DepositCheckout.trx_id==trx)):
             raise HTTPException(409,"This TrxID has already been submitted")
-        ck.method=method; ck.trx_id=trx; ck.sender_phone=phone[:30] or None; ck.status="pending_review"
+        ck.method=method; ck.payment_type=payment_type; ck.trx_id=trx; ck.sender_phone=phone[:30]; ck.status="pending_review"
         d.method=method; d.status="pending_review"
         await s.commit()
         return {"ok":True,"message":"TrxID submitted. Admin verification is pending.","payment_id":d.id}
