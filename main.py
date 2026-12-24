@@ -470,6 +470,10 @@ async def order_confirm(c:CallbackQuery,state:FSMContext):
   s.add(row); await s.commit(); await s.refresh(row)
   oid=row.id; bal=u.balance; service_name=v.name; provider_id=v.provider_service_id
  await state.clear()
+ # Acknowledge the Telegram callback immediately; provider work continues after the user sees Pending.
+ try: await c.answer("Order received — processing…")
+ except Exception: pass
+ await c.message.edit_text(f"⏳ <b>YOUR ORDER IS PENDING</b>\\n━━━━━━━━━━━━━━━━━━━━\\n Service: <b>{service_name}</b>\\n Quantity: <b>{q}</b>\\n Paid: <b>{total:.2f} BDT</b>\\n Status: <b>Pending</b>\\n\\nআপনার অর্ডার Provider-এ পাঠানো হচ্ছে…",parse_mode="HTML")
  try:
   result=await provider_request(server.api_url,server.api_key,{"action":"add","service":provider_id,"link":data["target"],"quantity":str(q)})
   if not isinstance(result,dict) or not result.get("order"):
@@ -481,7 +485,7 @@ async def order_confirm(c:CallbackQuery,state:FSMContext):
   for aid in ADMINS:
    try: await c.bot.send_message(aid,f"Auto order sent ✓\nLocal Order: #{oid}\nProvider Order: {external_id}\nUser: {c.from_user.id}\nService: {service_name}\nQuantity: {q}\nPaid: {total:.2f} BDT")
    except Exception: pass
-  await c.answer("Order sent to provider")
+  # callback was already acknowledged before the provider request
  except Exception as e:
   async with Session() as s:
    row=await s.get(Order,oid); u=await s.get(User,c.from_user.id)
