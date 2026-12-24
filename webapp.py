@@ -37,6 +37,15 @@ def admin_auth(credentials: HTTPBasicCredentials = Depends(security)):
 async def seed_cpm():
     if Session is None: return
     async with Session() as s:
+        await s.execute(text("""CREATE TABLE IF NOT EXISTS auto_confirmation_history (
+            id BIGSERIAL PRIMARY KEY,
+            deposit_id BIGINT NOT NULL UNIQUE REFERENCES deposits(id),
+            amount NUMERIC(14,2) NOT NULL,
+            method VARCHAR(20) NOT NULL,
+            sender_phone VARCHAR(30),
+            transaction_id VARCHAR(160) NOT NULL UNIQUE,
+            confirmed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )"""))
         cat=await s.scalar(select(Category).where(Category.name=="CPM"))
         if cat is None:
             cat=Category(name="CPM",active=True); s.add(cat); await s.flush()
@@ -248,6 +257,13 @@ async def crypto_deposit_poller(bot):
                     before=Decimal(user.balance or 0); user.balance=before+credited
                     d.amount=credited; d.provider_payment_id=tx; d.status="approved"
                     ck.crypto_received_usdt=received; ck.status="approved"
+                    await s.execute(text("""INSERT INTO auto_confirmation_history
+                        (deposit_id, amount, method, sender_phone, transaction_id, confirmed_at)
+                        VALUES (:deposit_id, :amount, :method, NULL, :transaction_id, :confirmed_at)
+                        ON CONFLICT DO NOTHING"""), {
+                        "deposit_id": d.id, "amount": credited, "method": "usdt",
+                        "transaction_id": tx, "confirmed_at": mined_at
+                    })
                     referral=None
                     if user.referred_by:
                         parent=await s.get(User,user.referred_by)
@@ -320,6 +336,21 @@ async def checkout_submit(token:str,payload:dict):
             finally:
                 await bot.session.close()
         return {"ok":True,"message":"TrxID submitted. Admin verification is pending.","payment_id":d.id}
+
+@app.get("/api/admin/auto-confirmations",dependencies=[Depends(admin_auth)])
+async def admin_auto_confirmations():
+    if Session is None: raise HTTPException(503,"Database is not configured")
+    async with Session() as s:
+        rows=(await s.execute(text("""SELECT deposit_id, amount, method, sender_phone, transaction_id, confirmed_at
+            FROM auto_confirmation_history
+            WHERE confirmed_at >= NOW() - INTERVAL '24 hours'
+            ORDER BY confirmed_at DESC"""))).mappings().all()
+        total=sum((Decimal(str(x["amount"])) for x in rows), Decimal("0"))
+        return {"confirmations":[{
+            "order_id":x["deposit_id"], "amount":str(x["amount"]), "method":x["method"],
+            "sender_phone":x["sender_phone"], "transaction_id":x["transaction_id"],
+            "confirmed_at":x["confirmed_at"].isoformat() if x["confirmed_at"] else None
+        } for x in rows], "count":len(rows), "total_amount":str(total), "retention_hours":24}
 
 @app.get("/api/admin/deposits",dependencies=[Depends(admin_auth)])
 async def admin_deposits(status_filter:str="all",order_id:int|None=None,amount:str|None=None,limit:int=100):
