@@ -102,18 +102,8 @@ async def quantity(m:Message,state:FSMContext):
  except ValueError: return await m.answer("Send a valid quantity.")
  await state.update_data(quantity=q); await state.set_state(Steps.target); await m.answer("Send the public target link.")
 async def target(m:Message,state:FSMContext):
- url=(m.text or "").strip()
- if len(url)<3 or len(url)>1000: return await m.answer("Send a valid target link.")
- d=await state.get_data()
- async with Session() as s:
-  async with s.begin():
-   svc=await s.get(Service,d["service_id"]); u=await s.get(User,m.from_user.id)
-   if not svc or not svc.active: await state.clear(); return await m.answer("Service no longer available.")
-   total=(Decimal(d["quantity"])*Decimal(svc.price_per_1000)/Decimal(1000)).quantize(Decimal("0.01"))
-   if u.balance<total: await state.clear(); return await m.answer(f"Insufficient balance. Need {total}; available {u.balance}.")
-   u.balance-=total
-   o=Order(user_id=m.from_user.id,service_id=svc.id,quantity=d["quantity"],total=total,target=url); s.add(o); await s.flush(); oid=o.id
- await state.clear(); await m.answer(f"Order #{oid} placed. Total: {total}. Status: pending.",reply_markup=keyboard(m.from_user.id in ADMINS))
+ await state.clear()
+ await m.answer("Order placement is temporarily disabled. The SMM provider API is not connected, so no order was created and no balance was deducted.",reply_markup=keyboard(m.from_user.id in ADMINS))
 async def account(m:Message):
  async with Session() as s: u=await s.get(User,m.from_user.id); u=u or await ensure_user(s,m.from_user); await s.commit()
  await m.answer(f"Account ID: {u.id}\nBalance: {u.balance}")
