@@ -80,6 +80,10 @@ class DepositCheckout(Base):
  trx_id:Mapped[str|None]=mapped_column(String(100),unique=True,nullable=True)
  sender_phone:Mapped[str|None]=mapped_column(String(30),nullable=True)
  status:Mapped[str]=mapped_column(String(32),default="choose_method")
+class SystemSetting(Base):
+ __tablename__="system_settings"
+ key:Mapped[str]=mapped_column(String(60),primary_key=True)
+ value:Mapped[str]=mapped_column(String(120),nullable=False)
 class TelegramAccount(Base):
  __tablename__="telegram_accounts"
  id:Mapped[int]=mapped_column(Integer,primary_key=True,autoincrement=True)
@@ -87,7 +91,7 @@ class TelegramAccount(Base):
  phone_number:Mapped[str]=mapped_column(String(24),unique=True)
  created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now())
 class Steps(StatesGroup):
- qty=State(); target=State(); deposit=State(); category=State(); service=State(); deletecat=State()
+ qty=State(); target=State(); deposit=State(); category=State(); service=State(); deletecat=State(); min_deposit=State()
 engine=None
 Session=None
 def keyboard(admin=False):
@@ -217,16 +221,21 @@ async def orders(m:Message):
  if not rows: return await m.answer("📦 এখনো কোনো Order নেই।")
  labels={"pending_manual":"Pending review","processing":"Processing","completed":"Completed","cancelled":"Cancelled"}
  await m.answer("📦 <b>My Recent Orders</b>\n━━━━━━━━━━━━━━━━━━━━\n"+"\n".join(f"🆔 #{o.id} · {o.quantity} units · {Decimal(o.total):.2f} BDT · {labels.get(o.status,o.status)}" for o in rows),parse_mode="HTML")
+async def get_min_deposit(s):
+ setting=await s.get(SystemSetting,"min_deposit")
+ return Decimal(setting.value) if setting and setting.value else Decimal("50")
 async def deposit_start(m:Message,state:FSMContext):
+ async with Session() as s: minimum=await get_min_deposit(s)
  await state.set_state(Steps.deposit)
- await m.answer("💳 Add Balance\n\nআপনি কত টাকা deposit করতে চান, amount লিখুন।\n\n🔻 Minimum Deposit: 10.00 BDT\n📝 Example: 100\n\n↩️ Cancel করতে /cancel লিখুন।")
+ await m.answer(f"💳 Add Balance\n\nআপনি কত টাকা deposit করতে চান, amount লিখুন।\n\n🔻 Minimum Deposit: {minimum:.2f} BDT\n📝 Example: 100\n\n↩️ Cancel করতে /cancel লিখুন।")
 async def deposit_amount(m:Message,state:FSMContext):
+ async with Session() as s: minimum=await get_min_deposit(s)
  try:
   raw=(m.text or "").strip()
   a=Decimal(raw)
-  if not a.is_finite() or a<10 or a>1000000 or a.as_tuple().exponent < -2: raise InvalidOperation()
+  if not a.is_finite() or a<minimum or a>1000000 or a.as_tuple().exponent < -2: raise InvalidOperation()
  except (InvalidOperation,ValueError):
-  return await m.answer("❌ সঠিক Amount লিখুন। Minimum Deposit: 10.00 BDT\nExample: 100")
+  return await m.answer(f"❌ সঠিক Amount লিখুন। Minimum Deposit: {minimum:.2f} BDT\\nExample: 100")
  async with Session() as s:
   row=Deposit(user_id=m.from_user.id,amount=a.quantize(Decimal("0.01")),method="manual",status="pending_payment")
   s.add(row)
@@ -244,7 +253,7 @@ async def deposit_amount(m:Message,state:FSMContext):
  await m.answer(f"🧾 <b>DEPOSIT SUMMARY</b>\n━━━━━━━━━━━━━━━━━━━━\n👤 Telegram ID: <code>{m.from_user.id}</code>\n💰 Current Balance: <b>{current_balance:.2f} BDT</b>\n➕ Deposit Amount: <b>{amount_text} BDT</b>\n🆔 Payment ID: <code>#{row.id}</code>\n📌 Status: <b>Pending Payment</b>\n━━━━━━━━━━━━━━━━━━━━\n👇 নিচের <b>PAY NOW</b> বাটনে চাপ দিয়ে bKash অথবা Nagad নির্বাচন করুন। টাকা পাঠিয়ে Sender Number ও TrxID জমা দিন। Admin যাচাই করে Approve করলে Balance যোগ হবে।",parse_mode="HTML",reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="💳 PAY NOW",url=checkout_url)]]) if checkout_url else keyboard(m.from_user.id in ADMINS))
 async def admin(m:Message):
  if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
- await m.answer("🛠️ <b>SM SMM BOOSTER — Admin Panel</b>",parse_mode="HTML",reply_markup=inline([[("💳 Pending Deposits","adm:deposits"),("📦 Pending Orders","adm:orders")],[("➕ Add Category","adm:addcat"),("📂 Categories","adm:cats")],[("➕ Add Service","adm:addsvc"),("📋 Services","adm:svcs")],[("🗑️ Delete Category","adm:delcat")]]))
+ await m.answer("🛠️ <b>SM SMM BOOSTER — Admin Panel</b>",parse_mode="HTML",reply_markup=inline([[("💳 Pending Deposits","adm:deposits"),("📦 Pending Orders","adm:orders")],[("➕ Add Category","adm:addcat"),("📂 Categories","adm:cats")],[("➕ Add Service","adm:addsvc"),("📋 Services","adm:svcs")],[("🗑️ Delete Category","adm:delcat")],[("💰 Minimum Deposit","adm:mindeposit")]]))
 async def deposit_review(c:CallbackQuery):
  if c.from_user.id not in ADMINS: return await c.answer("Unauthorized",show_alert=True)
  action,raw=c.data.split(":",1); dep_id=int(raw)
@@ -318,7 +327,25 @@ async def admin_action(c:CallbackQuery,state:FSMContext):
   async with Session() as s: xs=(await s.execute(select(Service,Category.name).join(Category))).all()
   await c.message.answer("\n".join(f"{v.id}: {cat} / {v.name} / {v.price_per_1000} {'fixed price' if v.pricing_type=='fixed' else 'per 1000'}" for v,cat in xs) or "No services.")
  elif a=="delcat": await state.set_state(Steps.deletecat); await c.message.answer("Send category ID to delete.")
+ elif a=="mindeposit":
+  async with Session() as s: current=await get_min_deposit(s)
+  await state.set_state(Steps.min_deposit)
+  await c.message.answer(f"বর্তমান Minimum Deposit: {current:.2f} BDT\\nনতুন Minimum Deposit amount লিখুন। উদাহরণ: 150")
  await c.answer()
+async def set_min_deposit(m:Message,state:FSMContext):
+ if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
+ try:
+  value=Decimal((m.text or "").strip())
+  if not value.is_finite() or value<1 or value>1000000 or value.as_tuple().exponent < -2: raise ValueError()
+ except Exception:
+  return await m.answer("সঠিক amount দিন। উদাহরণ: 150")
+ async with Session() as s:
+  setting=await s.get(SystemSetting,"min_deposit")
+  if setting is None: s.add(SystemSetting(key="min_deposit",value=str(value.quantize(Decimal("0.01")))))
+  else: setting.value=str(value.quantize(Decimal("0.01")))
+  await s.commit()
+ await state.clear()
+ await m.answer(f"✅ Minimum Deposit আপডেট হয়েছে: {value:.2f} BDT")
 async def add_category(m:Message,state:FSMContext):
  name=(m.text or "").strip()
  if not name or len(name)>120: return await m.answer("Name must be 1–120 characters.")
@@ -481,7 +508,7 @@ async def main():
  dp.callback_query.register(category,F.data.startswith("cat:") | F.data.startswith("group:")); dp.callback_query.register(choose_service,F.data.startswith("svc:"))
  dp.callback_query.register(admin_action,F.data.startswith("adm:")); dp.callback_query.register(deposit_review,F.data.startswith("dapprove:") | F.data.startswith("dreject:")); dp.callback_query.register(order_confirm,F.data=="order:confirm"); dp.callback_query.register(order_cancel,F.data=="order:cancel"); dp.callback_query.register(order_status_action,F.data.startswith("orderstatus:"))
  dp.message.register(quantity,Steps.qty); dp.message.register(target,Steps.target); dp.message.register(deposit_amount,Steps.deposit)
- dp.message.register(add_category,Steps.category); dp.message.register(add_service,Steps.service); dp.message.register(delete_category,Steps.deletecat)
+ dp.message.register(add_category,Steps.category); dp.message.register(add_service,Steps.service); dp.message.register(delete_category,Steps.deletecat); dp.message.register(set_min_deposit,Steps.min_deposit)
  import uvicorn
  from webapp import app as website_app
  config=uvicorn.Config(website_app,host="0.0.0.0",port=int(os.getenv("PORT","10000")),log_level="info")
