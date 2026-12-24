@@ -28,6 +28,36 @@ def admin_auth(credentials: HTTPBasicCredentials = Depends(security)):
     if not ok: raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,detail="Invalid admin login",headers={"WWW-Authenticate":"Basic"})
     return True
 
+@app.on_event("startup")
+async def seed_cpm():
+    if Session is None: return
+    async with Session() as s:
+        cat=await s.scalar(select(Category).where(Category.name=="CPM"))
+        if cat is None:
+            cat=Category(name="CPM",active=True); s.add(cat); await s.flush()
+        svc=await s.scalar(select(Service).where(Service.category_id==cat.id,Service.name=="CPM Campaign"))
+        if svc is None:
+            s.add(Service(category_id=cat.id,name="CPM Campaign",price_per_1000=Decimal("0"),active=True))
+        await s.commit()
+
+@app.post("/api/cpm/quote")
+async def cpm_quote(payload:dict):
+    try:
+        link=str(payload.get("link","")).strip()
+        quantity=int(payload.get("quantity",0))
+        reaction=str(payload.get("reaction","")).strip()
+        if not (link.startswith("https://t.me/") or link.startswith("http://t.me/") or link.startswith("https://telegram.me/")): raise ValueError()
+        if quantity < 200 or quantity > 10000000: raise ValueError()
+        if reaction not in ("👍","❤️","🔥","👏","😍","🎉"): raise ValueError()
+    except Exception:
+        raise HTTPException(400,"Valid public Telegram ad link, quantity (minimum 200), and reaction are required")
+    async with Session() as s:
+        cat=await s.scalar(select(Category).where(Category.name=="CPM"))
+        svc=await s.scalar(select(Service).where(Service.category_id==cat.id,Service.name=="CPM Campaign",Service.active.is_(True))) if cat else None
+        if not svc: raise HTTPException(503,"CPM service is not enabled")
+        total=(Decimal(quantity)*Decimal(svc.price_per_1000)/Decimal(1000)).quantize(Decimal("0.01"))
+        return {"service":"CPM Campaign","quantity":quantity,"reaction":reaction,"price_per_1000":str(svc.price_per_1000),"estimated_total":str(total),"status":"quote_only","message":"Quote only. No order is placed, no balance is charged, and no automated ad clicks/reactions are run."}
+
 @app.get("/health")
 async def health():
     return {"status":"ok"}
