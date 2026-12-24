@@ -115,6 +115,27 @@ async def provider_request(api_url, api_key, params):
   except Exception: raise RuntimeError("Provider invalid JSON")
  try: return await asyncio.to_thread(call)
  except urllib.error.HTTPError as e: raise RuntimeError("Provider HTTP "+str(e.code)+": "+e.read().decode("utf-8","replace")[:200])
+async def configure_smmrx_from_env():
+ api_url=os.getenv("SMMRX_API_URL","https://smmrx.com/api/v2").strip()
+ api_key=os.getenv("SMMRX_API_KEY","").strip()
+ if not api_key: return False
+ async with Session() as s:
+  x=await s.scalar(select(ProviderServer).where(ProviderServer.name=="SMMRX"))
+  if x is None: s.add(ProviderServer(name="SMMRX",api_url=api_url,api_key=api_key,active=True))
+  else: x.api_url=api_url; x.api_key=api_key; x.active=True
+  setting=await s.get(SystemSetting,"provider_markup")
+  if setting is None: s.add(SystemSetting(key="provider_markup",value="2"))
+  else: setting.value="2"
+  await s.commit()
+ return True
+async def provider_catalog_poller():
+ while True:
+  try:
+   await asyncio.sleep(600)
+   if await configure_smmrx_from_env():
+    count,cats=await sync_smmrx_catalog()
+    log.info("SMMRX catalog refreshed: %s services in %s categories",count,cats)
+  except Exception as e: log.warning("SMMRX catalog refresh failed: %s",str(e)[:200])
 async def sync_smmrx_catalog():
  async with Session() as s: server=await s.scalar(select(ProviderServer).where(ProviderServer.name=="SMMRX",ProviderServer.active.is_(True)))
  if not server or not server.api_url or not server.api_key: raise RuntimeError("আগে Admin Panel থেকে SMMRX API configure করুন।")
@@ -394,7 +415,7 @@ async def order_confirm(c:CallbackQuery,state:FSMContext):
   external_id=str(result["order"])
   async with Session() as s:
    row=await s.get(Order,oid); row.provider_order_id=external_id; row.status="processing"; await s.commit()
-  await c.message.edit_text(f" <b>Order Submitted Successfully</b>\n━━━━━━━━━━━━━━━━━━━━\n Order ID: <code>#{oid}</code>\n Provider Order: <code>{external_id}</code>\n Service: <b>{service_name}</b>\n Quantity: <b>{q}</b>\n Paid: <b>{total:.2f} BDT</b>\n Status: <b>Processing</b>\n Balance: <b>{bal:.2f} BDT</b>",parse_mode="HTML",reply_markup=keyboard(c.from_user.id in ADMINS))
+  await c.message.edit_text(f" <b>Order Submitted Successfully</b>\n━━━━━━━━━━━━━━━━━━━━\n Order ID: <code>{external_id}</code>\n Service: <b>{service_name}</b>\n Quantity: <b>{q}</b>\n Paid: <b>{total:.2f} BDT</b>\n Status: <b>Processing</b>\n Balance: <b>{bal:.2f} BDT</b>",parse_mode="HTML",reply_markup=keyboard(c.from_user.id in ADMINS))
   for aid in ADMINS:
    try: await c.bot.send_message(aid,f"Auto order sent ✓\nLocal Order: #{oid}\nProvider Order: {external_id}\nUser: {c.from_user.id}\nService: {service_name}\nQuantity: {q}\nPaid: {total:.2f} BDT")
    except Exception: pass
@@ -426,7 +447,7 @@ async def orders(m:Message):
  async with Session() as s: rows=(await s.scalars(select(Order).where(Order.user_id==m.from_user.id).order_by(Order.id.desc()).limit(10))).all()
  if not rows: return await m.answer(" এখনো কোনো Order নেই।")
  labels={"pending_manual":"Pending review","processing":"Processing","completed":"Completed","cancelled":"Cancelled"}
- await m.answer(" <b>My Recent Orders</b>\n━━━━━━━━━━━━━━━━━━━━\n"+"\n".join(f" #{o.id} · {o.quantity} units · {Decimal(o.total):.2f} BDT · {labels.get(o.status,o.status)}" for o in rows),parse_mode="HTML")
+ await m.answer(" <b>My Recent Orders</b>\n━━━━━━━━━━━━━━━━━━━━\n"+"\n".join(f" #{o.provider_order_id or o.id} · {o.quantity} units · {Decimal(o.total):.2f} BDT · {labels.get(o.status,o.status)}" for o in rows),parse_mode="HTML")
 async def get_min_deposit(s):
  setting=await s.get(SystemSetting,"min_deposit")
  return Decimal(setting.value) if setting and setting.value else Decimal("50")
@@ -940,6 +961,7 @@ async def main():
   await c.execute(text("ALTER TABLE services ADD COLUMN IF NOT EXISTS provider_service_id VARCHAR(80)"))
   await c.execute(text("ALTER TABLE services ADD COLUMN IF NOT EXISTS provider_server_id INTEGER REFERENCES provider_servers(id)"))
   await c.execute(text("ALTER TABLE orders ADD COLUMN IF NOT EXISTS provider_order_id VARCHAR(80)"))
+ await configure_smmrx_from_env()
  async with Session() as s:
   provider=await s.scalar(select(ProviderServer).where(ProviderServer.name=="SMMRX",ProviderServer.active.is_(True)))
   if not provider or not provider.api_url or not provider.api_key:
@@ -973,10 +995,12 @@ async def main():
  server=uvicorn.Server(config)
  web_task=asyncio.create_task(server.serve(),name="website")
  status_task=asyncio.create_task(provider_status_poller(bot),name="provider-status-poller")
+ catalog_task=asyncio.create_task(provider_catalog_poller(),name="provider-catalog-poller")
  try:
   await dp.start_polling(bot)
  finally:
   status_task.cancel()
+  catalog_task.cancel()
   server.should_exit=True
   await web_task
   await bot.session.close(); await engine.dispose()
