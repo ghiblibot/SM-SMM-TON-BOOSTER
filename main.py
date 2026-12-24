@@ -83,7 +83,7 @@ class Steps(StatesGroup):
 engine=None
 Session=None
 def keyboard(admin=False):
- rows=[[KeyboardButton(text="Service"),KeyboardButton(text="My Account")],[KeyboardButton(text="Deposit"),KeyboardButton(text="Balance")],[KeyboardButton(text="Support"),KeyboardButton(text="Refer")],[KeyboardButton(text="My Order")]]
+ rows=[[KeyboardButton(text="🛒 NEW ORDER"),KeyboardButton(text="💸 MONEY")],[KeyboardButton(text="💰 DEPOSIT"),KeyboardButton(text="🎧 SUPPORT")],[KeyboardButton(text="🔔 PRICE & INFO"),KeyboardButton(text="🧬 REFER & EARN")],[KeyboardButton(text="📦 MY ORDER")]]
  if admin: rows.append([KeyboardButton(text="Admin Panel")])
  return ReplyKeyboardMarkup(keyboard=rows,resize_keyboard=True)
 def inline(rows):
@@ -97,7 +97,7 @@ async def ensure_user(s,tg,ref=None):
 async def start(m:Message):
  p=(m.text or "").split(maxsplit=1); ref=int(p[1]) if len(p)>1 and p[1].isdigit() else None
  async with Session() as s: await ensure_user(s,m.from_user,ref); await s.commit()
- await m.answer("Welcome to SM SMM BOOSTER BOT.\nChoose an option:",reply_markup=keyboard(m.from_user.id in ADMINS))
+ await m.answer("✨ 🏡 <b>WELCOME TO SM SMM BOOSTER</b>\n━━━━━━━━━━━━━━━━━━━━\n🔥 মার্কেটের সেরা সার্ভিস ও প্রতিযোগিতামূলক দাম\n🤖 সহজ অর্ডার ও ডিপোজিট সিস্টেম\n💳 bKash / Nagad Manual Deposit\n🎧 দ্রুত Support\n━━━━━━━━━━━━━━━━━━━━\n👇 নিচের মেনু থেকে প্রয়োজনীয় অপশন নির্বাচন করুন।",parse_mode="HTML",reply_markup=keyboard(m.from_user.id in ADMINS))
 async def services(m:Message):
  async with Session() as s: cats=(await s.scalars(select(Category).where(Category.active.is_(True)).order_by(Category.id))).all()
  if not cats: return await m.answer("No service categories available yet.")
@@ -322,10 +322,10 @@ async def main():
  dp.message.register(rename_category,Command("renamecat")); dp.message.register(rename_service,Command("renameservice"))
  dp.message.register(set_price,Command("setprice")); dp.message.register(toggle_service,Command("toggleservice"))
  dp.message.register(delete_service,Command("deleteservice"))
- dp.message.register(services,F.text=="Service"); dp.message.register(account,F.text=="My Account")
- dp.message.register(deposit_start,F.text=="Deposit"); dp.message.register(balance,F.text=="Balance")
- dp.message.register(support,F.text=="Support"); dp.message.register(refer,F.text=="Refer")
- dp.message.register(orders,F.text=="My Order"); dp.message.register(admin,F.text=="Admin Panel")
+ dp.message.register(services,F.text.in_({"Service","🛒 NEW ORDER"})); dp.message.register(account,F.text.in_({"My Account","💸 MONEY"}))
+ dp.message.register(deposit_start,F.text.in_({"Deposit","💰 DEPOSIT"})); dp.message.register(balance,F.text=="Balance")
+ dp.message.register(support,F.text.in_({"Support","🎧 SUPPORT"})); dp.message.register(refer,F.text.in_({"Refer","🧬 REFER & EARN"}))
+ dp.message.register(orders,F.text.in_({"My Order","📦 MY ORDER"})); dp.message.register(services,F.text=="🔔 PRICE & INFO"); dp.message.register(admin,F.text=="Admin Panel")
  dp.callback_query.register(category,F.data.startswith("cat:")); dp.callback_query.register(choose_service,F.data.startswith("svc:"))
  dp.callback_query.register(admin_action,F.data.startswith("adm:")); dp.callback_query.register(deposit_review,F.data.startswith("dapprove:") | F.data.startswith("dreject:"))
  dp.message.register(quantity,Steps.qty); dp.message.register(target,Steps.target); dp.message.register(deposit_amount,Steps.deposit)
