@@ -159,6 +159,8 @@ async def usdt_quote(token:str):
         quote_block=await _rpc("eth_blockNumber",[])
         requested=Decimal(d.amount)
         base_amount=(requested/rate).quantize(Decimal("0.000001"),rounding=ROUND_DOWN)
+        if base_amount < Decimal("0.100000"):
+            raise HTTPException(400,"USDT-এর সর্বনিম্ন ডিপোজিট 0.10 USDT (10 cents)।")
         now=datetime.now(timezone.utc); expires=now+timedelta(minutes=10)
         active=(await s.scalars(select(DepositCheckout.crypto_usdt_amount).where(DepositCheckout.method=="usdt",DepositCheckout.status.in_(["quoted","pending_review"]),DepositCheckout.crypto_expires_at>now))).all()
         occupied={Decimal(v) for v in active if v is not None}
