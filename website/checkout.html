@@ -63,8 +63,7 @@ async function init(){try{
  b.append(logo,hint);b.onclick=()=>{location.href=location.pathname+'?method='+encodeURIComponent(x.method)};$('methods').append(b)}
  const chosen=new URLSearchParams(location.search).get('method');if(chosen){const method=data.methods.find(x=>x.method===chosen);if(method){$('methods').classList.add('hidden');document.querySelector('#content>p').classList.add('hidden');$('instructions').classList.remove('hidden');renderDetails(method)}}
  }catch(e){$('loading').textContent=e.message}}
-function choose(x,b){selected=x;document.querySelectorAll('.method').forEach(n=>n.classList.remove('active'));b.classList.add('active');
- $('instructions').classList.remove('hidden');$('msg').textContent='';
+function renderDetails(x){selected=x;$('instructions').classList.remove('hidden');$('msg').textContent='';
  const bk=x.method==='bkash', ng=x.method==='nagad';
  $('methodTitle').textContent=x.name+' Payment';
  $('number').textContent=x.number;
@@ -72,6 +71,7 @@ function choose(x,b){selected=x;document.querySelectorAll('.method').forEach(n=>
  $('bkashRule').classList.toggle('hidden',ng);
  if(!bk && !ng){$('bkashRule').textContent=x.name+'-এ শুধুমাত্র Send Money করবেন।';$('bkashRule').classList.remove('hidden')}
 }
+$('backMethods').onclick=()=>{location.href=location.pathname};
 $('copyBtn').onclick=async()=>{if(!selected)return;try{await navigator.clipboard.writeText(selected.number);$('copyBtn').textContent='Copied successfully!'}catch(e){const t=document.createElement('textarea');t.value=selected.number;document.body.append(t);t.select();document.execCommand('copy');t.remove();$('copyBtn').textContent='Copied successfully!'}setTimeout(()=>$('copyBtn').textContent='Copy Payment Number',1800)};
 $('submit').onclick=async()=>{if(!selected)return $('msg').textContent='অনুগ্রহ করে প্রথমে একটি পেমেন্ট মাধ্যম নির্বাচন করুন।';
  const phone=$('phone').value.trim().replace(/[ -]/g,'');const trx=$('trx').value.trim();
