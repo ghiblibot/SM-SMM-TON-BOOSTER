@@ -198,8 +198,10 @@ async def rename_service(m:Message):
  await m.answer("Service renamed.")
 async def set_price(m:Message):
  if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
- try: sid_s,p_s=[x.strip() for x in m.text.split(" ",1)[1].split("|",1)]; sid=int(sid_s); p=Decimal(p_s)
- if not p.is_finite() or p<0: raise ValueError()
+ try:
+  sid_s,p_s=[x.strip() for x in m.text.split(" ",1)[1].split("|",1)]
+  sid=int(sid_s); p=Decimal(p_s)
+  if not p.is_finite() or p<0: raise ValueError()
  except Exception: return await m.answer("Use /setprice SERVICE_ID | PRICE_PER_1000")
  async with Session() as s:
   x=await s.get(Service,sid)
@@ -232,6 +234,27 @@ async def refer(m:Message,bot:Bot):
  me=await bot.get_me(); await m.answer(f"Your referral link:\nhttps://t.me/{me.username}?start={m.from_user.id}")
 async def cancel(m:Message,state:FSMContext):
  await state.clear(); await m.answer("Cancelled.",reply_markup=keyboard(m.from_user.id in ADMINS))
+async def health_server():
+ async def handle(reader,writer):
+  try:
+   request=await asyncio.wait_for(reader.readline(),timeout=5)
+   while True:
+    line=await asyncio.wait_for(reader.readline(),timeout=5)
+    if line in (b"\\r\\n",b"\\n",b""): break
+   path=request.decode("latin-1","ignore").split(" ")[1] if request else "/"
+   body=b"ok\\n" if path in ("/","/health") else b"not found\\n"
+   status=b"200 OK" if path in ("/","/health") else b"404 Not Found"
+   writer.write(b"HTTP/1.1 "+status+b"\\r\\nContent-Type: text/plain\\r\\nContent-Length: "+str(len(body)).encode()+b"\\r\\nConnection: close\\r\\n\\r\\n"+body)
+   await writer.drain()
+  except Exception:
+   pass
+  finally:
+   writer.close()
+   try: await writer.wait_closed()
+   except Exception: pass
+ server=await asyncio.start_server(handle,"0.0.0.0",int(os.getenv("PORT","10000")))
+ log.info("Health server listening on port %s",os.getenv("PORT","10000"))
+ return server
 async def main():
  global engine,Session
  if not DB: raise RuntimeError("DATABASE_URL missing")
@@ -243,6 +266,7 @@ async def main():
   while not os.getenv("BOT_TOKEN","").strip(): await asyncio.sleep(30)
   TOKEN=os.getenv("BOT_TOKEN","").strip()
  bot=Bot(TOKEN); dp=Dispatcher()
+ health=await health_server()
  dp.message.register(start,CommandStart()); dp.message.register(cancel,Command("cancel"))
  dp.message.register(rename_category,Command("renamecat")); dp.message.register(rename_service,Command("renameservice"))
  dp.message.register(set_price,Command("setprice")); dp.message.register(toggle_service,Command("toggleservice"))
@@ -256,5 +280,7 @@ async def main():
  dp.message.register(quantity,Steps.qty); dp.message.register(target,Steps.target); dp.message.register(deposit_amount,Steps.deposit)
  dp.message.register(add_category,Steps.category); dp.message.register(add_service,Steps.service); dp.message.register(delete_category,Steps.deletecat)
  try: await dp.start_polling(bot)
- finally: await bot.session.close(); await engine.dispose()
+ finally:
+  health.close(); await health.wait_closed()
+  await bot.session.close(); await engine.dispose()
 if __name__=="__main__": asyncio.run(main())
