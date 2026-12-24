@@ -570,7 +570,8 @@ async def service_price(m:Message,state:FSMContext):
  async with Session() as s:
   cat=await s.get(Category,cid)
   if not cat: await state.clear(); return await m.answer("Category পাওয়া যায়নি। আবার চেষ্টা করুন।")
-  row=Service(category_id=cid,name=name,price_per_1000=price,min_quantity=100,max_quantity=100000)
+  is_telegram="telegram" in cat.name.lower()
+  row=Service(category_id=cid,name=name,price_per_1000=price,min_quantity=100,max_quantity=500000 if is_telegram else 100000)
   s.add(row); await s.commit(); await s.refresh(row)
  await state.clear()
  await m.answer(f"✅ Service Added\n📂 Category: {cat.name}\n🧾 Name: {name}\n💰 Price: {price} BDT / 1K\n🆔 Service ID: {row.id}")
@@ -606,7 +607,9 @@ async def add_service(m:Message,state:FSMContext):
   if not name or len(name)>160 or not price.is_finite() or price<0 or min_q<1 or max_q<min_q or max_q>10000000: raise ValueError()
  except Exception: return await m.answer("Format: category_id | service name | price_per_1000 | min_quantity | max_quantity")
  async with Session() as s:
-  if not await s.get(Category,cid): return await m.answer("Category not found.")
+  cat=await s.get(Category,cid)
+  if not cat: return await m.answer("Category not found.")
+  if "telegram" in cat.name.lower() and len(parts)==3: min_q,max_q=100,500000
   s.add(Service(category_id=cid,name=name,price_per_1000=price,min_quantity=min_q,max_quantity=max_q)); await s.commit()
  await state.clear(); await m.answer("Service created.")
 async def delete_category(m:Message,state:FSMContext):
@@ -745,6 +748,12 @@ async def main():
     s.add(Category(name=name,kind="smm",active=True))
    else:
     cat.kind="smm"; cat.active=True
+  await s.flush()
+  telegram_cat=await s.scalar(select(Category).where(Category.name=="✈️ Telegram Service"))
+  if telegram_cat:
+   telegram_services=(await s.scalars(select(Service).where(Service.category_id==telegram_cat.id))).all()
+   for item in telegram_services:
+    item.min_quantity=100; item.max_quantity=500000
   await s.commit()
  if not TOKEN:
   log.warning("BOT_TOKEN not set. Waiting for token to be added in Render Environment.")
