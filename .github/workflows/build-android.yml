@@ -5,6 +5,10 @@ on:
     paths:
       - "android/**"
       - ".github/workflows/build-android.yml"
+  pull_request:
+    paths:
+      - "android/**"
+      - ".github/workflows/build-android.yml"
 jobs:
   build:
     runs-on: ubuntu-latest
