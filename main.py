@@ -32,6 +32,7 @@ class Category(Base):
  __tablename__="categories"
  id:Mapped[int]=mapped_column(Integer,primary_key=True,autoincrement=True)
  name:Mapped[str]=mapped_column(String(120),unique=True)
+ kind:Mapped[str]=mapped_column(String(24),default="smm")
  active:Mapped[bool]=mapped_column(Boolean,default=True)
 class Service(Base):
  __tablename__="services"
@@ -39,6 +40,7 @@ class Service(Base):
  category_id:Mapped[int]=mapped_column(ForeignKey("categories.id",ondelete="CASCADE"))
  name:Mapped[str]=mapped_column(String(160))
  price_per_1000:Mapped[Decimal]=mapped_column(Numeric(14,4))
+ pricing_type:Mapped[str]=mapped_column(String(20),default="per_1000")
  min_quantity:Mapped[int]=mapped_column(Integer,default=100)
  max_quantity:Mapped[int]=mapped_column(Integer,default=100000)
  active:Mapped[bool]=mapped_column(Boolean,default=True)
@@ -104,10 +106,21 @@ async def start(m:Message):
  async with Session() as s: await ensure_user(s,m.from_user,ref); await s.commit()
  await m.answer("✨ 🏡 <b>WELCOME TO SM SMM BOOSTER</b>\n━━━━━━━━━━━━━━━━━━━━\n🔥 মার্কেটের সেরা সার্ভিস ও প্রতিযোগিতামূলক দাম\n🤖 সহজ অর্ডার ও ডিপোজিট সিস্টেম\n💳 bKash / Nagad Manual Deposit\n🎧 দ্রুত Support\n━━━━━━━━━━━━━━━━━━━━\n👇 নিচের মেনু থেকে প্রয়োজনীয় অপশন নির্বাচন করুন।",parse_mode="HTML",reply_markup=keyboard(m.from_user.id in ADMINS))
 async def services(m:Message):
- async with Session() as s: cats=(await s.scalars(select(Category).where(Category.active.is_(True)).order_by(Category.id))).all()
- if not cats: return await m.answer("No service categories available yet.")
- await m.answer("Choose a category:",reply_markup=inline([[(c.name,f"cat:{c.id}")] for c in cats]))
+ async with Session() as s:
+  cats=(await s.scalars(select(Category).where(Category.active.is_(True)).order_by(Category.id))).all()
+  smm=[c for c in cats if c.kind!="topup"]; topup=[c for c in cats if c.kind=="topup"]
+ rows=[]
+ if smm: rows.append([("📣 SMM SERVICES","group:smm")])
+ if topup: rows.append([("🎮 PREPAID TOP-UP SERVICES","group:topup")])
+ if not rows: return await m.answer("No service categories available yet.")
+ await m.answer("Choose service type:",reply_markup=inline(rows))
 async def category(c:CallbackQuery):
+ if c.data.startswith("group:"):
+  kind=c.data.split(":",1)[1]
+  async with Session() as s: cats=(await s.scalars(select(Category).where(Category.active.is_(True),Category.kind==kind).order_by(Category.id))).all()
+  if not cats: await c.answer("No categories available",show_alert=True); return
+  await c.message.answer("Choose a category:",reply_markup=inline([[(v.name,f"cat:{v.id}")] for v in cats]))
+  await c.answer(); return
  cid=int(c.data.split(":")[1])
  async with Session() as s:
   cat=await s.get(Category,cid); rows=(await s.scalars(select(Service).where(Service.category_id==cid,Service.active.is_(True)).order_by(Service.id))).all()
@@ -119,8 +132,14 @@ async def choose_service(c:CallbackQuery,state:FSMContext):
  sid=int(c.data.split(":")[1])
  async with Session() as s: v=await s.get(Service,sid)
  if not v or not v.active: await c.answer("Service unavailable",show_alert=True); return
- await state.update_data(service_id=sid); await state.set_state(Steps.qty)
- await c.message.answer(f"🔢 <b>Enter Quantity</b>\n\n📦 Service: <b>{v.name}</b>\n💵 Rate: <b>{Decimal(v.price_per_1000):.2f} BDT / 1K</b>\n🔻 Minimum: <b>{v.min_quantity}</b>\n🔺 Maximum: <b>{v.max_quantity}</b>\n\nশুধু quantity number লিখুন।",parse_mode="HTML")
+ await state.update_data(service_id=sid)
+ if v.pricing_type=="fixed":
+  await state.update_data(quantity=1,estimated_total=str(Decimal(v.price_per_1000).quantize(Decimal("0.01"))))
+  await state.set_state(Steps.target)
+  await c.message.answer(f"🎮 <b>{v.name}</b>\n💵 Price: <b>{Decimal(v.price_per_1000):.2f} BDT</b>\n\nআপনার Free Fire Player UID দিন।",parse_mode="HTML")
+ else:
+  await state.set_state(Steps.qty)
+  await c.message.answer(f"🔢 <b>Enter Quantity</b>\n\n📦 Service: <b>{v.name}</b>\n💵 Rate: <b>{Decimal(v.price_per_1000):.2f} BDT / 1K</b>\n🔻 Minimum: <b>{v.min_quantity}</b>\n🔺 Maximum: <b>{v.max_quantity}</b>\n\nশুধু quantity number লিখুন।",parse_mode="HTML")
  await c.answer()
 async def quantity(m:Message,state:FSMContext):
  data=await state.get_data()
@@ -139,15 +158,18 @@ async def quantity(m:Message,state:FSMContext):
  await m.answer(f"🔗 <b>Submit Target Link</b>\n\n🔢 Quantity: <b>{q}</b>\n💵 Order Cost: <b>{total:.2f} BDT</b>\n\nএখন post/profile/video-এর সম্পূর্ণ public link পাঠান।\nExample:\n<code>https://t.me/example/123</code>\n\n↩️ Back করতে /cancel লিখুন।",parse_mode="HTML")
 async def target(m:Message,state:FSMContext):
  link=(m.text or "").strip()
- try:
-  u=urlparse(link); valid=u.scheme in ("https","http") and bool(u.netloc) and " " not in link and len(link)<=1000
- except Exception: valid=False
- if not valid: return await m.answer("⚠️ Invalid Link. সম্পূর্ণ https:// link পাঠান।")
  data=await state.get_data()
  async with Session() as s: v=await s.get(Service,data.get("service_id"))
+ if v and v.pricing_type=="fixed":
+  if not link.isdigit() or not 6<=len(link)<=15: return await m.answer("⚠️ সঠিক Free Fire Player UID দিন (৬–১৫ সংখ্যার)।")
+ else:
+  try:
+   u=urlparse(link); valid=u.scheme in ("https","http") and bool(u.netloc) and " " not in link and len(link)<=1000
+  except Exception: valid=False
+  if not valid: return await m.answer("⚠️ Invalid Link. সম্পূর্ণ https:// link পাঠান।")
  if not v or not v.active:
   await state.clear(); return await m.answer("Service unavailable. আবার NEW ORDER থেকে শুরু করুন।",reply_markup=keyboard(m.from_user.id in ADMINS))
- q=int(data["quantity"]); total=(Decimal(q)*Decimal(v.price_per_1000)/Decimal(1000)).quantize(Decimal("0.01"))
+ q=int(data["quantity"]); total=(Decimal(v.price_per_1000).quantize(Decimal("0.01")) if v.pricing_type=="fixed" else (Decimal(q)*Decimal(v.price_per_1000)/Decimal(1000)).quantize(Decimal("0.01")))
  await state.update_data(target=link,estimated_total=str(total))
  await m.answer(f"🧾 <b>Confirm Your Order</b>\n━━━━━━━━━━━━━━━━━━━━\n📦 Service: <b>{v.name}</b>\n🔢 Quantity: <b>{q}</b>\n🔗 Target: {link}\n💵 Total Cost: <b>{total:.2f} BDT</b>\n\nConfirm করলে ব্যালেন্স থেকে টাকা কেটে Order Pending হবে।",parse_mode="HTML",reply_markup=inline([[("✅ Confirm Order","order:confirm"),("❌ Cancel","order:cancel")]]))
 async def order_confirm(c:CallbackQuery,state:FSMContext):
@@ -159,7 +181,7 @@ async def order_confirm(c:CallbackQuery,state:FSMContext):
   if not u or not v or not v.active: return await c.answer("User/service unavailable",show_alert=True)
   q=int(data["quantity"])
   if q<v.min_quantity or q>v.max_quantity: return await c.answer("Quantity limit changed. Please retry.",show_alert=True)
-  total=(Decimal(q)*Decimal(v.price_per_1000)/Decimal(1000)).quantize(Decimal("0.01"))
+  total=(Decimal(v.price_per_1000).quantize(Decimal("0.01")) if v.pricing_type=="fixed" else (Decimal(q)*Decimal(v.price_per_1000)/Decimal(1000)).quantize(Decimal("0.01")))
   if Decimal(u.balance)<total:
    await c.answer("Insufficient balance. আগে Deposit করুন।",show_alert=True)
    await c.message.answer(f"❌ পর্যাপ্ত Balance নেই।\nOrder Cost: {total:.2f} BDT\nAvailable: {Decimal(u.balance):.2f} BDT",reply_markup=keyboard(c.from_user.id in ADMINS))
@@ -352,8 +374,8 @@ async def set_price(m:Message):
  async with Session() as s:
   x=await s.get(Service,sid)
   if not x: return await m.answer("Service not found.")
-  x.price_per_1000=p; await s.commit()
- await m.answer("Price updated (per 1,000 units).")
+  x.price_per_1000=p; pricing_type=x.pricing_type; await s.commit()
+ await m.answer("Fixed package price updated." if pricing_type=="fixed" else "Price updated (per 1,000 units).")
 async def toggle_service(m:Message):
  if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
  try: sid=int(m.text.split(maxsplit=1)[1])
@@ -423,6 +445,22 @@ async def main():
   await c.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_rewards NUMERIC(14,2) NOT NULL DEFAULT 0"))
   await c.execute(text("ALTER TABLE services ADD COLUMN IF NOT EXISTS min_quantity INTEGER NOT NULL DEFAULT 100"))
   await c.execute(text("ALTER TABLE services ADD COLUMN IF NOT EXISTS max_quantity INTEGER NOT NULL DEFAULT 100000"))
+  await c.execute(text("ALTER TABLE categories ADD COLUMN IF NOT EXISTS kind VARCHAR(24) NOT NULL DEFAULT 'smm'"))
+  await c.execute(text("ALTER TABLE services ADD COLUMN IF NOT EXISTS pricing_type VARCHAR(20) NOT NULL DEFAULT 'per_1000'"))
+ async with Session() as s:
+  topup=await s.scalar(select(Category).where(Category.name=="FREE FIRE TOP-UP"))
+  if topup is None:
+   topup=Category(name="FREE FIRE TOP-UP",kind="topup",active=True); s.add(topup); await s.flush()
+  else:
+   topup.kind="topup"; topup.active=True
+  packages=[("Weekly",158),("Monthly",788),("25 Diamond",22),("50 Diamond",38),("115 Diamond",79),("240 Diamond",158),("355 Diamond",240),("505 Diamond",340),("610 Diamond",400),("850 Diamond",558),("1090 Diamond",716),("1240 Diamond",800),("2530 Diamond",1600),("5060 Diamond",3200),("7590 Diamond",4800),("10120 Diamond",6400)]
+  for name,price in packages:
+   item=await s.scalar(select(Service).where(Service.category_id==topup.id,Service.name==name))
+   if item is None:
+    s.add(Service(category_id=topup.id,name=name,price_per_1000=Decimal(price),pricing_type="fixed",min_quantity=1,max_quantity=1,active=True))
+   else:
+    item.pricing_type="fixed"; item.min_quantity=1; item.max_quantity=1
+  await s.commit()
  if not TOKEN:
   log.warning("BOT_TOKEN not set. Waiting for token to be added in Render Environment.")
   while not os.getenv("BOT_TOKEN","").strip(): await asyncio.sleep(30)
