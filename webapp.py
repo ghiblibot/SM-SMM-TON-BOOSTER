@@ -39,7 +39,7 @@ async def seed_cpm():
         if svc is None:
             s.add(Service(category_id=cat.id,name="CPM Campaign",price_per_1000=Decimal("0"),active=True))
         # Seed manual payment methods from Render environment variables.
-        for method, env_key in (("bkash", "PAYMENT_BKASH_NUMBER"), ("nagad", "PAYMENT_NAGAD_NUMBER")):
+        for method, env_key in (("bkash", "PAYMENT_BKASH_NUMBER"), ("nagad", "PAYMENT_NAGAD_NUMBER"), ("upay", "PAYMENT_UPAY_NUMBER")):
             number = os.getenv(env_key, "").strip()
             if number:
                 row = await s.scalar(select(PaymentConfig).where(PaymentConfig.method == method))
@@ -89,9 +89,9 @@ async def checkout_submit(token:str,payload:dict):
     payment_type=str(payload.get("payment_type","")).lower().strip()
     trx=str(payload.get("trx_id","")).strip().upper()
     phone=str(payload.get("sender_phone","")).strip().replace(" ","").replace("-","")
-    if method not in ("bkash","nagad") or not trx or len(trx)>100:
+    if method not in ("bkash","nagad","upay") or not trx or len(trx)>100:
         raise HTTPException(400,"Choose a payment method and enter a valid TrxID")
-    if (method=="bkash" and payment_type!="send_money") or (method=="nagad" and payment_type not in ("send_money","cash_in")):
+    if (method in ("bkash","upay") and payment_type!="send_money") or (method=="nagad" and payment_type not in ("send_money","cash_in")):
         raise HTTPException(400,"Select an allowed payment type")
     if not phone or not phone.isdigit() or not 10<=len(phone)<=14:
         raise HTTPException(400,"Enter the sender mobile number")
@@ -115,12 +115,12 @@ async def get_payment_configs():
     async with Session() as s:
         rows=(await s.scalars(select(PaymentConfig).order_by(PaymentConfig.method))).all()
         by={x.method:x for x in rows}
-        return {"methods":[{"method":k,"number":by[k].number if k in by else "","account_name":by[k].account_name if k in by else "","active":by[k].active if k in by else False} for k in ("bkash","nagad")]}
+        return {"methods":[{"method":k,"number":by[k].number if k in by else "","account_name":by[k].account_name if k in by else "","active":by[k].active if k in by else False} for k in ("bkash","nagad","upay")]}
 
 @app.post("/api/admin/payment-configs")
 async def save_payment_config(payload:dict,auth:bool=Depends(admin_auth)):
     method=str(payload.get("method","")).lower().strip(); number=str(payload.get("number","")).strip(); name=str(payload.get("account_name","")).strip(); active=bool(payload.get("active",False))
-    if method not in ("bkash","nagad"): raise HTTPException(400,"Choose bKash or Nagad")
+    if method not in ("bkash","nagad","upay"): raise HTTPException(400,"Choose bKash, Nagad or Upay")
     if active and (not number or len(number)>40): raise HTTPException(400,"Enter a valid receiving number")
     async with Session() as s:
         row=await s.scalar(select(PaymentConfig).where(PaymentConfig.method==method))
