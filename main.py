@@ -1,4 +1,4 @@
-import asyncio, logging, os, secrets
+import asyncio, logging, os, secrets, re
 from decimal import Decimal, InvalidOperation
 from datetime import datetime
 from urllib.parse import urlparse
@@ -95,6 +95,8 @@ class Steps(StatesGroup):
  qty=State(); target=State(); deposit=State(); category=State(); service=State(); deletecat=State(); min_deposit=State(); payment_method=State(); payment_number=State(); service_name=State(); service_price=State(); edit_service_name=State(); edit_service_price=State(); order_category=State(); order_service=State()
 engine=None
 Session=None
+def clean_emoji(value):
+ return re.sub(r"[\\U0001F000-\\U0001FAFF\\U00002600-\\U000027BF\\U0001F1E6-\\U0001F1FF\\uFE0F\\u200D]", "", str(value))
 def styled_reply_rows(rows):
  styles=("danger","primary","success")
  index=0
@@ -107,26 +109,26 @@ def styled_reply_rows(rows):
   result.append(styled)
  return result
 def keyboard(admin=False):
- rows=[[KeyboardButton(text="🛒 NEW ORDER"),KeyboardButton(text="💸 MONEY")],[KeyboardButton(text="💰 DEPOSIT"),KeyboardButton(text="🎧 SUPPORT")],[KeyboardButton(text="🔔 PRICE & INFO"),KeyboardButton(text="🧬 REFER & EARN")],[KeyboardButton(text="📦 MY ORDER")]]
+ rows=[[KeyboardButton(text=" NEW ORDER"),KeyboardButton(text=" MONEY")],[KeyboardButton(text=" DEPOSIT"),KeyboardButton(text=" SUPPORT")],[KeyboardButton(text=" PRICE & INFO"),KeyboardButton(text=" REFER & EARN")],[KeyboardButton(text=" MY ORDER")]]
  if admin: rows.append([KeyboardButton(text="Admin Panel")])
  return ReplyKeyboardMarkup(keyboard=styled_reply_rows(rows),resize_keyboard=True)
 def order_keyboard(option_rows,admin=False):
  # During category/service selection, show only the order navigation buttons.
  return ReplyKeyboardMarkup(keyboard=styled_reply_rows(option_rows),resize_keyboard=True)
 def order_back_keyboard():
- return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="⬅️ BACK",style="primary")]],resize_keyboard=True)
+ return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="⬅ BACK",style="primary")]],resize_keyboard=True)
 async def handle_order_menu(m:Message,state:FSMContext):
  choice=(m.text or "").strip()
- if choice=="⬅️ MAIN MENU":
+ if choice=="⬅ MAIN MENU":
   await state.clear(); await m.answer("Main Menu",reply_markup=keyboard(m.from_user.id in ADMINS)); return True
- routes={"💸 MONEY":account,"💰 DEPOSIT":None,"🎧 SUPPORT":support,"🔔 PRICE & INFO":price_info,"🧬 REFER & EARN":None,"📦 MY ORDER":orders,"Admin Panel":admin}
- if choice=="🛒 NEW ORDER":
+ routes={" MONEY":account," DEPOSIT":None," SUPPORT":support," PRICE & INFO":price_info," REFER & EARN":None," MY ORDER":orders,"Admin Panel":admin}
+ if choice==" NEW ORDER":
   await state.clear(); await services(m,state); return True
  if choice not in routes: return False
  if choice=="Admin Panel" and m.from_user.id not in ADMINS: return False
  await state.clear()
- if choice=="💰 DEPOSIT": await deposit_start(m,state)
- elif choice=="🧬 REFER & EARN": await refer(m,m.bot)
+ if choice==" DEPOSIT": await deposit_start(m,state)
+ elif choice==" REFER & EARN": await refer(m,m.bot)
  else: await routes[choice](m)
  return True
 def inline(rows):
@@ -149,13 +151,13 @@ async def ensure_user(s,tg,ref=None):
 async def start(m:Message):
  p=(m.text or "").split(maxsplit=1); ref=int(p[1]) if len(p)>1 and p[1].isdigit() else None
  async with Session() as s: await ensure_user(s,m.from_user,ref); await s.commit()
- await m.answer("✨ 🏡 <b>WELCOME TO SM SMM BOOSTER</b>\n━━━━━━━━━━━━━━━━━━━━\n🔥 মার্কেটের সেরা সার্ভিস ও প্রতিযোগিতামূলক দাম\n🤖 সহজ অর্ডার ও ডিপোজিট সিস্টেম\n💳 bKash / Nagad Manual Deposit\n🎧 দ্রুত Support\n━━━━━━━━━━━━━━━━━━━━\n👇 নিচের মেনু থেকে প্রয়োজনীয় অপশন নির্বাচন করুন।",parse_mode="HTML",reply_markup=keyboard(m.from_user.id in ADMINS))
+ await m.answer("  <b>WELCOME TO SM SMM BOOSTER</b>\n━━━━━━━━━━━━━━━━━━━━\n মার্কেটের সেরা সার্ভিস ও প্রতিযোগিতামূলক দাম\n সহজ অর্ডার ও ডিপোজিট সিস্টেম\n bKash / Nagad Manual Deposit\n দ্রুত Support\n━━━━━━━━━━━━━━━━━━━━\n নিচের মেনু থেকে প্রয়োজনীয় অপশন নির্বাচন করুন।",parse_mode="HTML",reply_markup=keyboard(m.from_user.id in ADMINS))
 async def services(m:Message,state:FSMContext):
  async with Session() as s:
   cats=(await s.scalars(select(Category).where(Category.active.is_(True),Category.kind!="topup").order_by(Category.id))).all()
  if not cats: return await m.answer("No service categories available yet.",reply_markup=keyboard(m.from_user.id in ADMINS))
  await state.set_state(Steps.order_category)
- await m.answer("🛒 NEW ORDER\\nনিচের মেনু থেকে ক্যাটাগরি নির্বাচন করুন।",reply_markup=order_keyboard([[KeyboardButton(text=c.name)] for c in cats]+[[KeyboardButton(text="⬅️ MAIN MENU")]],m.from_user.id in ADMINS))
+ await m.answer(" NEW ORDER\\nনিচের মেনু থেকে ক্যাটাগরি নির্বাচন করুন।",reply_markup=order_keyboard([[KeyboardButton(text=c.name)] for c in cats]+[[KeyboardButton(text="⬅ MAIN MENU")]],m.from_user.id in ADMINS))
 async def order_category_text(m:Message,state:FSMContext):
  if await handle_order_menu(m,state): return
  name=(m.text or "").strip()
@@ -166,12 +168,12 @@ async def order_category_text(m:Message,state:FSMContext):
  if not items: return await m.answer("এই ক্যাটাগরিতে এখনো কোনো active service নেই।")
  await state.update_data(order_category_id=cat.id)
  await state.set_state(Steps.order_service)
- await m.answer(f"📂 {cat.name}\\nনিচ থেকে সার্ভিস নির্বাচন করুন।",reply_markup=order_keyboard([[KeyboardButton(text=v.name)] for v in items]+[[KeyboardButton(text="⬅️ BACK TO CATEGORIES")]],m.from_user.id in ADMINS))
+ await m.answer(f" {cat.name}\\nনিচ থেকে সার্ভিস নির্বাচন করুন।",reply_markup=order_keyboard([[KeyboardButton(text=v.name)] for v in items]+[[KeyboardButton(text="⬅ BACK TO CATEGORIES")]],m.from_user.id in ADMINS))
 async def order_service_text(m:Message,state:FSMContext):
  if await handle_order_menu(m,state): return
  name=(m.text or "").strip()
  data=await state.get_data()
- if name=="⬅️ BACK TO CATEGORIES":
+ if name=="⬅ BACK TO CATEGORIES":
   await state.clear(); return await services(m,state)
  async with Session() as s:
   v=await s.scalar(select(Service).where(Service.category_id==data.get("order_category_id"),Service.name==name,Service.active.is_(True)))
@@ -182,10 +184,10 @@ async def order_service_text(m:Message,state:FSMContext):
  if v.pricing_type=="fixed":
   await state.update_data(quantity=1,estimated_total=str(Decimal(v.price_per_1000).quantize(Decimal("0.01"))))
   await state.set_state(Steps.target)
-  await m.answer(f"🎮 {v.name}\\n💵 Price: {Decimal(v.price_per_1000):.2f} BDT\\nআপনার Free Fire Player UID দিন।",reply_markup=keyboard(m.from_user.id in ADMINS))
+  await m.answer(f" {v.name}\\n Price: {Decimal(v.price_per_1000):.2f} BDT\\nআপনার Free Fire Player UID দিন।",reply_markup=keyboard(m.from_user.id in ADMINS))
  else:
   await state.set_state(Steps.qty)
-  await m.answer(f"🔢 {v.name}\\n💵 Rate: {Decimal(v.price_per_1000):.2f} BDT / 1K\\n🔻 Minimum: {v.min_quantity}\\n🔺 Maximum: {v.max_quantity}\\nQuantity লিখুন।",reply_markup=order_back_keyboard() if is_telegram else keyboard(m.from_user.id in ADMINS))
+  await m.answer(f" {v.name}\\n Rate: {Decimal(v.price_per_1000):.2f} BDT / 1K\\n Minimum: {v.min_quantity}\\n Maximum: {v.max_quantity}\\nQuantity লিখুন।",reply_markup=order_back_keyboard() if is_telegram else keyboard(m.from_user.id in ADMINS))
 async def price_info(m:Message):
  async with Session() as s:
   cats=(await s.scalars(select(Category).where(Category.active.is_(True),Category.kind!="topup").order_by(Category.id))).all()
@@ -193,16 +195,16 @@ async def price_info(m:Message):
   for cat in cats:
    items=(await s.scalars(select(Service).where(Service.category_id==cat.id,Service.active.is_(True)).order_by(Service.id))).all()
    if not items: continue
-   lines.append(f"📂 <b>{cat.name}</b>")
+   lines.append(f" <b>{cat.name}</b>")
    for v in items:
     if v.pricing_type=="fixed":
-     lines.append(f"  • {v.name}\n    💵 Price: <b>{Decimal(v.price_per_1000):.2f} BDT</b>")
+     lines.append(f"  • {v.name}\n     Price: <b>{Decimal(v.price_per_1000):.2f} BDT</b>")
     else:
-     lines.append(f"  • {v.name}\n    💵 Rate: <b>{Decimal(v.price_per_1000):.4f} BDT / 1K</b>\n    🔻 Min: {v.min_quantity} · 🔺 Max: {v.max_quantity}")
+     lines.append(f"  • {v.name}\n     Rate: <b>{Decimal(v.price_per_1000):.4f} BDT / 1K</b>\n     Min: {v.min_quantity} ·  Max: {v.max_quantity}")
    lines.append("")
  if not lines:
-  return await m.answer("ℹ️ এখনো কোনো active SMM category বা service-এর Price Info নেই।")
- await m.answer("🔔 <b>PRICE & INFO</b>\n━━━━━━━━━━━━━━━━━━━━\n" + "\n".join(lines) + "━━━━━━━━━━━━━━━━━━━━\n📌 সর্বশেষ আপডেটেড দাম ও সার্ভিসের তথ্য এখানে দেখানো হচ্ছে।",parse_mode="HTML")
+  return await m.answer("ℹ এখনো কোনো active SMM category বা service-এর Price Info নেই।")
+ await m.answer(" <b>PRICE & INFO</b>\n━━━━━━━━━━━━━━━━━━━━\n" + "\n".join(lines) + "━━━━━━━━━━━━━━━━━━━━\n সর্বশেষ আপডেটেড দাম ও সার্ভিসের তথ্য এখানে দেখানো হচ্ছে।",parse_mode="HTML")
 async def category(c:CallbackQuery):
  if c.data.startswith("group:"):
   kind=c.data.split(":",1)[1]
@@ -225,46 +227,46 @@ async def choose_service(c:CallbackQuery,state:FSMContext):
  if v.pricing_type=="fixed":
   await state.update_data(quantity=1,estimated_total=str(Decimal(v.price_per_1000).quantize(Decimal("0.01"))))
   await state.set_state(Steps.target)
-  await c.message.answer(f"🎮 <b>{v.name}</b>\n💵 Price: <b>{Decimal(v.price_per_1000):.2f} BDT</b>\n\nআপনার Free Fire Player UID দিন।",parse_mode="HTML")
+  await c.message.answer(f" <b>{v.name}</b>\n Price: <b>{Decimal(v.price_per_1000):.2f} BDT</b>\n\nআপনার Free Fire Player UID দিন।",parse_mode="HTML")
  else:
   await state.set_state(Steps.qty)
-  await c.message.answer(f"🔢 <b>Enter Quantity</b>\n\n📦 Service: <b>{v.name}</b>\n💵 Rate: <b>{Decimal(v.price_per_1000):.2f} BDT / 1K</b>\n🔻 Minimum: <b>{v.min_quantity}</b>\n🔺 Maximum: <b>{v.max_quantity}</b>\n\nশুধু quantity number লিখুন।",parse_mode="HTML")
+  await c.message.answer(f" <b>Enter Quantity</b>\n\n Service: <b>{v.name}</b>\n Rate: <b>{Decimal(v.price_per_1000):.2f} BDT / 1K</b>\n Minimum: <b>{v.min_quantity}</b>\n Maximum: <b>{v.max_quantity}</b>\n\nশুধু quantity number লিখুন।",parse_mode="HTML")
  await c.answer()
 async def quantity(m:Message,state:FSMContext):
  data=await state.get_data()
- if (m.text or "").strip()=="⬅️ BACK":
+ if (m.text or "").strip()=="⬅ BACK":
   cid=data.get("order_category_id")
   async with Session() as s: items=(await s.scalars(select(Service).where(Service.category_id==cid,Service.active.is_(True)).order_by(Service.id))).all()
   await state.set_state(Steps.order_service)
-  return await m.answer("সার্ভিস নির্বাচন করুন:",reply_markup=order_keyboard([[KeyboardButton(text=v.name)] for v in items]+[[KeyboardButton(text="⬅️ BACK TO CATEGORIES")]]))
+  return await m.answer("সার্ভিস নির্বাচন করুন:",reply_markup=order_keyboard([[KeyboardButton(text=v.name)] for v in items]+[[KeyboardButton(text="⬅ BACK TO CATEGORIES")]]))
  async with Session() as s: v=await s.get(Service,data.get("service_id"))
  if not v or not v.active:
   await state.clear(); return await m.answer("এই সার্ভিসটি এখন unavailable।",reply_markup=keyboard(m.from_user.id in ADMINS))
  raw=(m.text or "").strip()
  if not raw.isascii() or not raw.isdigit():
-  return await m.answer("⚠️ <b>Invalid Quantity</b>\nQuantity শুধু সংখ্যা দিয়ে লিখুন। উদাহরণ:\n<code>1000</code>",parse_mode="HTML")
+  return await m.answer(" <b>Invalid Quantity</b>\nQuantity শুধু সংখ্যা দিয়ে লিখুন। উদাহরণ:\n<code>1000</code>",parse_mode="HTML")
  q=int(raw)
  if q<v.min_quantity or q>v.max_quantity:
-  return await m.answer(f"⚠️ Quantity সীমার বাইরে।\nMinimum: {v.min_quantity}\nMaximum: {v.max_quantity}")
+  return await m.answer(f" Quantity সীমার বাইরে।\nMinimum: {v.min_quantity}\nMaximum: {v.max_quantity}")
  total=(Decimal(q)*Decimal(v.price_per_1000)/Decimal(1000)).quantize(Decimal("0.01"))
  await state.update_data(quantity=q,estimated_total=str(total))
  await state.set_state(Steps.target)
  if data.get("is_telegram_service"):
-  await m.answer(f"🔗 <b>Telegram Channel Post Link দিন</b>\n\n🔢 Quantity: <b>{q}</b>\n💵 Order Cost: <b>{total:.2f} BDT</b>\n\nআপনার Telegram channel-এর নির্দিষ্ট post-এর link পাঠান।\nExample:\n<code>https://t.me/channelname/123</code>\n\nনিচে শুধু Back বাটন থাকবে।",parse_mode="HTML",reply_markup=order_back_keyboard())
+  await m.answer(f" <b>Telegram Channel Post Link দিন</b>\n\n Quantity: <b>{q}</b>\n Order Cost: <b>{total:.2f} BDT</b>\n\nআপনার Telegram channel-এর নির্দিষ্ট post-এর link পাঠান।\nExample:\n<code>https://t.me/channelname/123</code>\n\nনিচে শুধু Back বাটন থাকবে।",parse_mode="HTML",reply_markup=order_back_keyboard())
  else:
-  await m.answer(f"🔗 <b>Submit Target Link</b>\n\n🔢 Quantity: <b>{q}</b>\n💵 Order Cost: <b>{total:.2f} BDT</b>\n\nএখন post/profile/video-এর সম্পূর্ণ public link পাঠান।\nExample:\n<code>https://t.me/example/123</code>\n\n↩️ Back করতে /cancel লিখুন।",parse_mode="HTML")
+  await m.answer(f" <b>Submit Target Link</b>\n\n Quantity: <b>{q}</b>\n Order Cost: <b>{total:.2f} BDT</b>\n\nএখন post/profile/video-এর সম্পূর্ণ public link পাঠান।\nExample:\n<code>https://t.me/example/123</code>\n\n↩ Back করতে /cancel লিখুন।",parse_mode="HTML")
 async def target(m:Message,state:FSMContext):
  link=(m.text or "").strip()
  data=await state.get_data()
- if link=="⬅️ BACK" and data.get("is_telegram_service"):
+ if link=="⬅ BACK" and data.get("is_telegram_service"):
   async with Session() as s: v=await s.get(Service,data.get("service_id"))
   if not v or not v.active:
    await state.clear(); return await m.answer("Service unavailable.",reply_markup=keyboard(m.from_user.id in ADMINS))
   await state.set_state(Steps.qty)
-  return await m.answer(f"🔢 <b>{v.name}</b>\n💵 Rate: <b>{Decimal(v.price_per_1000):.2f} BDT / 1K</b>\n🔻 Minimum: <b>{v.min_quantity}</b>\n🔺 Maximum: <b>{v.max_quantity}</b>\n\nQuantity লিখুন।",parse_mode="HTML",reply_markup=order_back_keyboard())
+  return await m.answer(f" <b>{v.name}</b>\n Rate: <b>{Decimal(v.price_per_1000):.2f} BDT / 1K</b>\n Minimum: <b>{v.min_quantity}</b>\n Maximum: <b>{v.max_quantity}</b>\n\nQuantity লিখুন।",parse_mode="HTML",reply_markup=order_back_keyboard())
  async with Session() as s: v=await s.get(Service,data.get("service_id"))
  if v and v.pricing_type=="fixed":
-  if not link.isdigit() or not 6<=len(link)<=15: return await m.answer("⚠️ সঠিক Free Fire Player UID দিন (৬–১৫ সংখ্যার)।")
+  if not link.isdigit() or not 6<=len(link)<=15: return await m.answer(" সঠিক Free Fire Player UID দিন (৬–১৫ সংখ্যার)।")
  else:
   try:
    u=urlparse(link)
@@ -275,13 +277,13 @@ async def target(m:Message,state:FSMContext):
     valid=u.scheme in ("https","http") and bool(u.netloc) and " " not in link and len(link)<=1000
   except Exception: valid=False
   if not valid:
-   if data.get("is_telegram_service"): return await m.answer("⚠️ সঠিক Telegram channel post link দিন। Example: https://t.me/channelname/123")
-   return await m.answer("⚠️ Invalid Link. সম্পূর্ণ https:// link পাঠান।")
+   if data.get("is_telegram_service"): return await m.answer(" সঠিক Telegram channel post link দিন। Example: https://t.me/channelname/123")
+   return await m.answer(" Invalid Link. সম্পূর্ণ https:// link পাঠান।")
  if not v or not v.active:
   await state.clear(); return await m.answer("Service unavailable. আবার NEW ORDER থেকে শুরু করুন।",reply_markup=keyboard(m.from_user.id in ADMINS))
  q=int(data["quantity"]); total=(Decimal(v.price_per_1000).quantize(Decimal("0.01")) if v.pricing_type=="fixed" else (Decimal(q)*Decimal(v.price_per_1000)/Decimal(1000)).quantize(Decimal("0.01")))
  await state.update_data(target=link,estimated_total=str(total))
- await m.answer(f"🧾 <b>Confirm Your Order</b>\n━━━━━━━━━━━━━━━━━━━━\n📦 Service: <b>{v.name}</b>\n"+(f"🔢 Quantity: <b>{q}</b>\n" if v.pricing_type!="fixed" else "")+f"🆔 Player UID / Target: <code>{link}</code>\n💵 Total Cost: <b>{total:.2f} BDT</b>\n\nConfirm করলে ব্যালেন্স থেকে টাকা কেটে Admin Pending হবে।",parse_mode="HTML",reply_markup=inline([[("✅ Confirm Order","order:confirm"),("❌ Cancel","order:cancel")]]))
+ await m.answer(f" <b>Confirm Your Order</b>\n━━━━━━━━━━━━━━━━━━━━\n Service: <b>{v.name}</b>\n"+(f" Quantity: <b>{q}</b>\n" if v.pricing_type!="fixed" else "")+f" Player UID / Target: <code>{link}</code>\n Total Cost: <b>{total:.2f} BDT</b>\n\nConfirm করলে ব্যালেন্স থেকে টাকা কেটে Admin Pending হবে।",parse_mode="HTML",reply_markup=inline([[(" Confirm Order","order:confirm"),(" Cancel","order:cancel")]]))
 async def order_confirm(c:CallbackQuery,state:FSMContext):
  data=await state.get_data()
  if not all(k in data for k in ("service_id","quantity","target")):
@@ -294,21 +296,21 @@ async def order_confirm(c:CallbackQuery,state:FSMContext):
   total=(Decimal(v.price_per_1000).quantize(Decimal("0.01")) if v.pricing_type=="fixed" else (Decimal(q)*Decimal(v.price_per_1000)/Decimal(1000)).quantize(Decimal("0.01")))
   if Decimal(u.balance)<total:
    await c.answer("Insufficient balance. আগে Deposit করুন।",show_alert=True)
-   await c.message.answer(f"❌ পর্যাপ্ত Balance নেই।\nOrder Cost: {total:.2f} BDT\nAvailable: {Decimal(u.balance):.2f} BDT",reply_markup=keyboard(c.from_user.id in ADMINS))
+   await c.message.answer(f" পর্যাপ্ত Balance নেই।\nOrder Cost: {total:.2f} BDT\nAvailable: {Decimal(u.balance):.2f} BDT",reply_markup=keyboard(c.from_user.id in ADMINS))
    await state.clear(); return
   u.balance=Decimal(u.balance)-total
   row=Order(user_id=c.from_user.id,service_id=v.id,quantity=q,total=total,target=data["target"],status="pending_manual")
   s.add(row); await s.commit(); await s.refresh(row)
   oid=row.id; bal=u.balance; service_name=v.name
  await state.clear()
- await c.message.edit_text(f"✅ <b>Order Submitted</b>\n━━━━━━━━━━━━━━━━━━━━\n🆔 Order ID: <code>#{oid}</code>\n📦 Service: <b>{service_name}</b>\n🔢 Quantity: <b>{q}</b>\n💵 Paid: <b>{total:.2f} BDT</b>\n📌 Status: <b>Pending (manual fulfillment)</b>\n💰 Balance: <b>{bal:.2f} BDT</b>\n\nProvider automation এখনো সংযুক্ত নয়; Admin বাস্তবে কাজ সম্পন্ন না করা পর্যন্ত Completed দেখাবে না।",parse_mode="HTML",reply_markup=keyboard(c.from_user.id in ADMINS))
+ await c.message.edit_text(f" <b>Order Submitted</b>\n━━━━━━━━━━━━━━━━━━━━\n Order ID: <code>#{oid}</code>\n Service: <b>{service_name}</b>\n Quantity: <b>{q}</b>\n Paid: <b>{total:.2f} BDT</b>\n Status: <b>Pending (manual fulfillment)</b>\n Balance: <b>{bal:.2f} BDT</b>\n\nProvider automation এখনো সংযুক্ত নয়; Admin বাস্তবে কাজ সম্পন্ন না করা পর্যন্ত Completed দেখাবে না।",parse_mode="HTML",reply_markup=keyboard(c.from_user.id in ADMINS))
  for aid in ADMINS:
   try:
-   await c.bot.send_message(aid,f"📦 New order #{oid}\nUser: {c.from_user.id}\nService: {service_name}\nQty: {q}\nCost: {total} BDT\nTarget: {data['target']}",reply_markup=inline([[("⚙️ Processing",f"orderstatus:processing:{oid}")],[("✅ Completed",f"orderstatus:completed:{oid}")],[("↩️ Cancel + Refund",f"orderstatus:cancelled:{oid}")]]))
+   await c.bot.send_message(aid,f" New order #{oid}\nUser: {c.from_user.id}\nService: {service_name}\nQty: {q}\nCost: {total} BDT\nTarget: {data['target']}",reply_markup=inline([[(" Processing",f"orderstatus:processing:{oid}")],[(" Completed",f"orderstatus:completed:{oid}")],[("↩ Cancel + Refund",f"orderstatus:cancelled:{oid}")]]))
   except Exception: pass
  await c.answer("Order submitted")
 async def order_cancel(c:CallbackQuery,state:FSMContext):
- await state.clear(); await c.message.edit_text("❌ Order cancelled. কোনো টাকা কাটা হয়নি।"); await c.answer()
+ await state.clear(); await c.message.edit_text(" Order cancelled. কোনো টাকা কাটা হয়নি।"); await c.answer()
 
 async def account(m:Message):
  async with Session() as s:
@@ -317,22 +319,22 @@ async def account(m:Message):
   rewards=Decimal(u.referral_rewards or 0)
   referrals=await s.scalar(select(func.count()).select_from(User).where(User.referred_by==m.from_user.id))
   balance_now=Decimal(u.balance or 0)
- await m.answer(f"💼 <b>Account Overview</b>\n━━━━━━━━━━━━━━━━━━━━\n👤 Telegram ID: <code>{u.id}</code>\n💰 Available Balance: <b>{balance_now:.2f} BDT</b>\n👥 Total Referrals: <b>{referrals or 0}</b>\n🎁 Referral Rewards: <b>{rewards:.2f} BDT</b>",parse_mode="HTML")
+ await m.answer(f" <b>Account Overview</b>\n━━━━━━━━━━━━━━━━━━━━\n Telegram ID: <code>{u.id}</code>\n Available Balance: <b>{balance_now:.2f} BDT</b>\n Total Referrals: <b>{referrals or 0}</b>\n Referral Rewards: <b>{rewards:.2f} BDT</b>",parse_mode="HTML")
 async def balance(m:Message):
  async with Session() as s: u=await s.get(User,m.from_user.id)
  await m.answer(f"Balance: {u.balance if u else 0}")
 async def orders(m:Message):
  async with Session() as s: rows=(await s.scalars(select(Order).where(Order.user_id==m.from_user.id).order_by(Order.id.desc()).limit(10))).all()
- if not rows: return await m.answer("📦 এখনো কোনো Order নেই।")
+ if not rows: return await m.answer(" এখনো কোনো Order নেই।")
  labels={"pending_manual":"Pending review","processing":"Processing","completed":"Completed","cancelled":"Cancelled"}
- await m.answer("📦 <b>My Recent Orders</b>\n━━━━━━━━━━━━━━━━━━━━\n"+"\n".join(f"🆔 #{o.id} · {o.quantity} units · {Decimal(o.total):.2f} BDT · {labels.get(o.status,o.status)}" for o in rows),parse_mode="HTML")
+ await m.answer(" <b>My Recent Orders</b>\n━━━━━━━━━━━━━━━━━━━━\n"+"\n".join(f" #{o.id} · {o.quantity} units · {Decimal(o.total):.2f} BDT · {labels.get(o.status,o.status)}" for o in rows),parse_mode="HTML")
 async def get_min_deposit(s):
  setting=await s.get(SystemSetting,"min_deposit")
  return Decimal(setting.value) if setting and setting.value else Decimal("50")
 async def deposit_start(m:Message,state:FSMContext):
  async with Session() as s: minimum=await get_min_deposit(s)
  await state.set_state(Steps.deposit)
- await m.answer(f"💳 Add Balance\n\nআপনি কত টাকা deposit করতে চান, amount লিখুন।\n\n🔻 Minimum Deposit: {minimum:.2f} BDT\n📝 Example: 100\n\n↩️ Cancel করতে /cancel লিখুন।")
+ await m.answer(f" Add Balance\n\nআপনি কত টাকা deposit করতে চান, amount লিখুন।\n\n Minimum Deposit: {minimum:.2f} BDT\n Example: 100\n\n↩ Cancel করতে /cancel লিখুন।")
 async def deposit_amount(m:Message,state:FSMContext):
  async with Session() as s: minimum=await get_min_deposit(s)
  try:
@@ -340,7 +342,7 @@ async def deposit_amount(m:Message,state:FSMContext):
   a=Decimal(raw)
   if not a.is_finite() or a<minimum or a>25000 or a.as_tuple().exponent < -2: raise InvalidOperation()
  except (InvalidOperation,ValueError):
-  return await m.answer(f"❌ সঠিক Amount লিখুন।\\n🔻 Minimum: {minimum:.2f} BDT\\n🔺 Maximum: 25000.00 BDT\\nExample: 100")
+  return await m.answer(f" সঠিক Amount লিখুন।\\n Minimum: {minimum:.2f} BDT\\n Maximum: 25000.00 BDT\\nExample: 100")
  async with Session() as s:
   row=Deposit(user_id=m.from_user.id,amount=a.quantize(Decimal("0.01")),method="manual",status="pending_payment")
   s.add(row)
@@ -355,10 +357,10 @@ async def deposit_amount(m:Message,state:FSMContext):
  async with Session() as s:
   u=await s.get(User,m.from_user.id)
   current_balance=Decimal(u.balance or 0) if u else Decimal("0")
- await m.answer(f"🧾 <b>DEPOSIT SUMMARY</b>\n━━━━━━━━━━━━━━━━━━━━\n👤 Telegram ID: <code>{m.from_user.id}</code>\n💰 Current Balance: <b>{current_balance:.2f} BDT</b>\n➕ Deposit Amount: <b>{amount_text} BDT</b>\n🆔 Payment ID: <code>#{row.id}</code>\n📌 Status: <b>Pending Payment</b>\n━━━━━━━━━━━━━━━━━━━━\n👇 নিচের <b>PAY NOW</b> বাটনে চাপ দিয়ে Admin Panel থেকে চালু রাখা যেকোনো Payment Method নির্বাচন করুন। টাকা পাঠিয়ে Sender Number ও TrxID জমা দিন। Admin যাচাই করে Approve করলে Balance যোগ হবে।",parse_mode="HTML",reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="💳 PAY NOW",url=checkout_url,style="success")]]) if checkout_url else keyboard(m.from_user.id in ADMINS))
+ await m.answer(f" <b>DEPOSIT SUMMARY</b>\n━━━━━━━━━━━━━━━━━━━━\n Telegram ID: <code>{m.from_user.id}</code>\n Current Balance: <b>{current_balance:.2f} BDT</b>\n Deposit Amount: <b>{amount_text} BDT</b>\n Payment ID: <code>#{row.id}</code>\n Status: <b>Pending Payment</b>\n━━━━━━━━━━━━━━━━━━━━\n নিচের <b>PAY NOW</b> বাটনে চাপ দিয়ে Admin Panel থেকে চালু রাখা যেকোনো Payment Method নির্বাচন করুন। টাকা পাঠিয়ে Sender Number ও TrxID জমা দিন। Admin যাচাই করে Approve করলে Balance যোগ হবে।",parse_mode="HTML",reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=" PAY NOW",url=checkout_url,style="success")]]) if checkout_url else keyboard(m.from_user.id in ADMINS))
 async def admin(m:Message):
  if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
- await m.answer("🛠️ <b>SM SMM BOOSTER — Admin Panel</b>",parse_mode="HTML",reply_markup=inline([[("💳 Pending Deposits","adm:deposits"),("📦 Pending Orders","adm:orders")],[("➕ Add Category","adm:addcat"),("📂 Categories","adm:cats")],[("➕ Add Service","adm:addsvc"),("📋 Services","adm:svcs")],[("🗑️ Delete Category","adm:delcat")],[("💰 Edit Deposit Settings","adm:editdeposit")]]))
+ await m.answer(" <b>SM SMM BOOSTER — Admin Panel</b>",parse_mode="HTML",reply_markup=inline([[(" Pending Deposits","adm:deposits"),(" Pending Orders","adm:orders")],[(" Add Category","adm:addcat"),(" Categories","adm:cats")],[(" Add Service","adm:addsvc"),(" Services","adm:svcs")],[(" Delete Category","adm:delcat")],[(" Edit Deposit Settings","adm:editdeposit")]]))
 async def deposit_review(c:CallbackQuery):
  if c.from_user.id not in ADMINS: return await c.answer("Unauthorized",show_alert=True)
  action,raw=c.data.split(":",1); dep_id=int(raw)
@@ -379,7 +381,7 @@ async def deposit_review(c:CallbackQuery):
   else: d.status="rejected"
   await s.commit(); user_id=d.user_id; amount=d.amount; status=d.status
  await c.message.edit_text(f"Deposit #{dep_id} — {status.upper()} · {amount} BDT")
- try: await c.bot.send_message(user_id,f"{'✅' if status=='approved' else '❌'} Deposit #{dep_id} {status.upper()}\nAmount: {amount} BDT" + ("\nBalance updated." if status=="approved" else ""))
+ try: await c.bot.send_message(user_id,f"{'' if status=='approved' else ''} Deposit #{dep_id} {status.upper()}\nAmount: {amount} BDT" + ("\nBalance updated." if status=="approved" else ""))
  except Exception: pass
  await c.answer("Done")
 async def order_status_action(c:CallbackQuery):
@@ -398,7 +400,7 @@ async def order_status_action(c:CallbackQuery):
   else: return await c.answer("Invalid status",show_alert=True)
   await s.commit(); uid=o.user_id
  await c.message.edit_reply_markup(reply_markup=None)
- try: await c.bot.send_message(uid,f"📦 Order #{oid} status updated: {status.upper()}"+("\nAmount refunded to your balance." if status=="cancelled" else ""))
+ try: await c.bot.send_message(uid,f" Order #{oid} status updated: {status.upper()}"+("\nAmount refunded to your balance." if status=="cancelled" else ""))
  except Exception: pass
  await c.answer("Order status updated")
 async def admin_action(c:CallbackQuery,state:FSMContext):
@@ -406,19 +408,19 @@ async def admin_action(c:CallbackQuery,state:FSMContext):
  a=c.data.split(":")[1]
  if a=="orders":
   async with Session() as s: xs=(await s.scalars(select(Order).where(Order.status.in_(["pending_manual","processing"])).order_by(Order.id))).all()
-  if not xs: await c.message.answer("✅ No open orders.")
+  if not xs: await c.message.answer(" No open orders.")
   for o in xs:
    async with Session() as s: v=await s.get(Service,o.service_id)
-   await c.message.answer(f"📦 Order #{o.id}\nUser: {o.user_id}\nService: {v.name if v else o.service_id}\nQuantity: {o.quantity}\nCost: {o.total} BDT\nStatus: {o.status}\nTarget: {o.target}",reply_markup=inline([[("⚙️ Processing",f"orderstatus:processing:{o.id}")],[("✅ Completed",f"orderstatus:completed:{o.id}")],[("↩️ Cancel + Refund",f"orderstatus:cancelled:{o.id}")]]))
+   await c.message.answer(f" Order #{o.id}\nUser: {o.user_id}\nService: {v.name if v else o.service_id}\nQuantity: {o.quantity}\nCost: {o.total} BDT\nStatus: {o.status}\nTarget: {o.target}",reply_markup=inline([[(" Processing",f"orderstatus:processing:{o.id}")],[(" Completed",f"orderstatus:completed:{o.id}")],[("↩ Cancel + Refund",f"orderstatus:cancelled:{o.id}")]]))
  elif a=="deposits":
   async with Session() as s: xs=(await s.scalars(select(Deposit).where(Deposit.status=="pending_review").order_by(Deposit.id))).all()
-  if not xs: await c.message.answer("✅ No pending deposits.")
+  if not xs: await c.message.answer(" No pending deposits.")
   for d in xs:
    async with Session() as s: ck=await s.scalar(select(DepositCheckout).where(DepositCheckout.deposit_id==d.id))
    trx=ck.trx_id if ck else "not provided"
    sender=ck.sender_phone if ck and ck.sender_phone else "not provided"
    payment_type=ck.payment_type.replace("_"," ").title() if ck and ck.payment_type else "not provided"
-   await c.message.answer(f"💳 Pending Deposit #{d.id}\nUser: {d.user_id}\nAmount: {d.amount} BDT\nMethod: {d.method} · {payment_type}\nSender: {sender}\nTrxID: {trx}",reply_markup=inline([[('✅ Approve',f'dapprove:{d.id}'),('❌ Reject',f'dreject:{d.id}')]]))
+   await c.message.answer(f" Pending Deposit #{d.id}\nUser: {d.user_id}\nAmount: {d.amount} BDT\nMethod: {d.method} · {payment_type}\nSender: {sender}\nTrxID: {trx}",reply_markup=inline([[(' Approve',f'dapprove:{d.id}'),(' Reject',f'dreject:{d.id}')]]))
  elif a=="addcat": await state.set_state(Steps.category); await c.message.answer("Send category name.")
  elif a=="addsvc":
   async with Session() as s: cats=(await s.scalars(select(Category).order_by(Category.id))).all()
@@ -427,11 +429,11 @@ async def admin_action(c:CallbackQuery,state:FSMContext):
  elif a=="cats":
   async with Session() as s: xs=(await s.scalars(select(Category).order_by(Category.id))).all()
   if not xs: await c.message.answer("No categories.")
-  for x in xs: await c.message.answer(f"📂 {x.name} · ID {x.id} · {'ON' if x.active else 'OFF'}",reply_markup=inline([[('🔴 Turn OFF' if x.active else '🟢 Turn ON',f"adm:cattoggle:{x.id}")]]))
+  for x in xs: await c.message.answer(f" {x.name} · ID {x.id} · {'ON' if x.active else 'OFF'}",reply_markup=inline([[(' Turn OFF' if x.active else ' Turn ON',f"adm:cattoggle:{x.id}")]]))
  elif a=="svcs":
   async with Session() as s: xs=(await s.execute(select(Service,Category.name).join(Category).order_by(Service.id))).all()
   if not xs: await c.message.answer("No services.")
-  for v,cat in xs: await c.message.answer(f"🧾 {cat} / {v.name}\nID: {v.id} · Price: {v.price_per_1000} · {'ON' if v.active else 'OFF'}",reply_markup=inline([[('✏️ Edit Name',f"adm:svcname:{v.id}"),('💰 Edit Price',f"adm:svcprice:{v.id}")],[('🔴 Turn OFF' if v.active else '🟢 Turn ON',f"adm:svctoggle:{v.id}")]]))
+  for v,cat in xs: await c.message.answer(f" {cat} / {v.name}\nID: {v.id} · Price: {v.price_per_1000} · {'ON' if v.active else 'OFF'}",reply_markup=inline([[(' Edit Name',f"adm:svcname:{v.id}"),(' Edit Price',f"adm:svcprice:{v.id}")],[(' Turn OFF' if v.active else ' Turn ON',f"adm:svctoggle:{v.id}")]]))
  elif a=="cattoggle":
   cid=int(c.data.split(":",2)[2])
   async with Session() as s:
@@ -460,10 +462,10 @@ async def admin_action(c:CallbackQuery,state:FSMContext):
  elif a=="editdeposit":
   async with Session() as s:
    minimum=await get_min_deposit(s); configs=(await s.scalars(select(PaymentConfig).order_by(PaymentConfig.id))).all()
-  rows=[[(f"💰 Minimum: {minimum:.2f} BDT","adm:mindeposit")]]
-  for x in configs: rows.append([(f"{'🟢' if x.active else '⚪'} {x.display_name or x.method} — {'ON' if x.active else 'OFF'}","adm:pm_toggle:"+x.method),(f"✏️ Number: {x.number or 'Not set'}","adm:pm_number:"+x.method)])
-  rows.append([("➕ Add Payment Method","adm:pm_add")])
-  await c.message.answer("💳 <b>Edit Deposit Settings</b>\\nMinimum Deposit, payment methods ও receiving number এখান থেকে পরিবর্তন করুন।",parse_mode="HTML",reply_markup=inline(rows))
+  rows=[[(f" Minimum: {minimum:.2f} BDT","adm:mindeposit")]]
+  for x in configs: rows.append([(f"{'' if x.active else ''} {x.display_name or x.method} — {'ON' if x.active else 'OFF'}","adm:pm_toggle:"+x.method),(f" Number: {x.number or 'Not set'}","adm:pm_number:"+x.method)])
+  rows.append([(" Add Payment Method","adm:pm_add")])
+  await c.message.answer(" <b>Edit Deposit Settings</b>\\nMinimum Deposit, payment methods ও receiving number এখান থেকে পরিবর্তন করুন।",parse_mode="HTML",reply_markup=inline(rows))
  elif a=="pm_toggle":
   method=c.data.split(":",2)[2]
   async with Session() as s:
@@ -473,9 +475,9 @@ async def admin_action(c:CallbackQuery,state:FSMContext):
    x.active=not x.active; active=x.active; await s.commit()
   await c.answer("Payment method "+("ON" if active else "OFF"))
   async with Session() as s: minimum=await get_min_deposit(s); configs=(await s.scalars(select(PaymentConfig).order_by(PaymentConfig.id))).all()
-  rows=[[(f"💰 Minimum: {minimum:.2f} BDT","adm:mindeposit")]]
-  for x in configs: rows.append([(f"{'🟢' if x.active else '⚪'} {x.display_name or x.method} — {'ON' if x.active else 'OFF'}","adm:pm_toggle:"+x.method),(f"✏️ Number: {x.number or 'Not set'}","adm:pm_number:"+x.method)])
-  rows.append([("➕ Add Payment Method","adm:pm_add")])
+  rows=[[(f" Minimum: {minimum:.2f} BDT","adm:mindeposit")]]
+  for x in configs: rows.append([(f"{'' if x.active else ''} {x.display_name or x.method} — {'ON' if x.active else 'OFF'}","adm:pm_toggle:"+x.method),(f" Number: {x.number or 'Not set'}","adm:pm_number:"+x.method)])
+  rows.append([(" Add Payment Method","adm:pm_add")])
   await c.message.edit_reply_markup(reply_markup=inline(rows))
  elif a=="pm_number":
   method=c.data.split(":",2)[2]
@@ -500,7 +502,7 @@ async def set_min_deposit(m:Message,state:FSMContext):
   else: setting.value=str(value.quantize(Decimal("0.01")))
   await s.commit()
  await state.clear()
- await m.answer(f"✅ Minimum Deposit আপডেট হয়েছে: {value:.2f} BDT")
+ await m.answer(f" Minimum Deposit আপডেট হয়েছে: {value:.2f} BDT")
 async def add_payment_method(m:Message,state:FSMContext):
  if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
  name=(m.text or "").strip(); slug="".join(ch.lower() for ch in name if ch.isalnum())
@@ -521,7 +523,7 @@ async def set_payment_number(m:Message,state:FSMContext):
   if not x: await state.clear(); return await m.answer("Payment method পাওয়া যায়নি।")
   x.number=number; x.active=True; await s.commit()
  await state.clear()
- await m.answer(f"✅ {x.display_name or x.method} receiving number আপডেট হয়েছে এবং method ON করা হয়েছে।")
+ await m.answer(f" {x.display_name or x.method} receiving number আপডেট হয়েছে এবং method ON করা হয়েছে।")
 async def set_min_deposit_command(m:Message):
  if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
  try:
@@ -534,7 +536,7 @@ async def set_min_deposit_command(m:Message):
   if setting is None: s.add(SystemSetting(key="min_deposit",value=str(value.quantize(Decimal("0.01")))))
   else: setting.value=str(value.quantize(Decimal("0.01")))
   await s.commit()
- await m.answer(f"✅ Minimum Deposit আপডেট হয়েছে: {value:.2f} BDT")
+ await m.answer(f" Minimum Deposit আপডেট হয়েছে: {value:.2f} BDT")
 async def add_category(m:Message,state:FSMContext):
  if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
  name=(m.text or "").strip()
@@ -551,7 +553,7 @@ async def select_service_category(c:CallbackQuery,state:FSMContext):
  if not cat: return await c.answer("Category not found",show_alert=True)
  await state.update_data(new_service_category_id=cid)
  await state.set_state(Steps.service_name)
- await c.message.answer(f"📂 Category: {cat.name}\nএখন Service Name লিখুন।")
+ await c.message.answer(f" Category: {cat.name}\nএখন Service Name লিখুন।")
  await c.answer()
 async def service_name(m:Message,state:FSMContext):
  if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
@@ -574,7 +576,7 @@ async def service_price(m:Message,state:FSMContext):
   row=Service(category_id=cid,name=name,price_per_1000=price,min_quantity=100,max_quantity=500000 if is_telegram else 100000)
   s.add(row); await s.commit(); await s.refresh(row)
  await state.clear()
- await m.answer(f"✅ Service Added\n📂 Category: {cat.name}\n🧾 Name: {name}\n💰 Price: {price} BDT / 1K\n🆔 Service ID: {row.id}")
+ await m.answer(f" Service Added\n Category: {cat.name}\n Name: {name}\n Price: {price} BDT / 1K\n Service ID: {row.id}")
 async def edit_service_name(m:Message,state:FSMContext):
  if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
  name=(m.text or "").strip()
@@ -584,7 +586,7 @@ async def edit_service_name(m:Message,state:FSMContext):
   row=await s.get(Service,sid)
   if not row: await state.clear(); return await m.answer("Service পাওয়া যায়নি।")
   row.name=name; await s.commit()
- await state.clear(); await m.answer(f"✅ Service name আপডেট হয়েছে: {name}")
+ await state.clear(); await m.answer(f" Service name আপডেট হয়েছে: {name}")
 async def edit_service_price(m:Message,state:FSMContext):
  if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
  try:
@@ -596,7 +598,7 @@ async def edit_service_price(m:Message,state:FSMContext):
   row=await s.get(Service,sid)
   if not row: await state.clear(); return await m.answer("Service পাওয়া যায়নি।")
   row.price_per_1000=price; pricing=row.pricing_type; await s.commit()
- await state.clear(); await m.answer(f"✅ Price আপডেট হয়েছে: {price} BDT "+("fixed package" if pricing=="fixed" else "per 1K"))
+ await state.clear(); await m.answer(f" Price আপডেট হয়েছে: {price} BDT "+("fixed package" if pricing=="fixed" else "per 1K"))
 async def add_service(m:Message,state:FSMContext):
  try:
   parts=[x.strip() for x in m.text.split("|")]
@@ -674,7 +676,7 @@ async def delete_service(m:Message):
  await m.answer("Service deleted.")
 async def support(m:Message):
  if SUPPORT:
-  await m.answer(f"🎧 Customer Support\n━━━━━━━━━━━━━━━━━━━━\nPayment, order বা account সংক্রান্ত সমস্যায় Support Team-এর সাথে যোগাযোগ করুন।\n\n👤 @{SUPPORT}",reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Open Support Chat",url=f"https://t.me/{SUPPORT}",style="primary")]]))
+  await m.answer(f" Customer Support\n━━━━━━━━━━━━━━━━━━━━\nPayment, order বা account সংক্রান্ত সমস্যায় Support Team-এর সাথে যোগাযোগ করুন।\n\n @{SUPPORT}",reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Open Support Chat",url=f"https://t.me/{SUPPORT}",style="primary")]]))
  else:
   await m.answer("Support contact not configured.")
 async def refer(m:Message,bot:Bot):
@@ -686,7 +688,7 @@ async def refer(m:Message,bot:Bot):
   count=await s.scalar(select(func.count()).select_from(User).where(User.referred_by==m.from_user.id))
   rewards=Decimal(u.referral_rewards or 0)
  link=f"https://t.me/{me.username}?start={m.from_user.id}"
- await m.answer(f"🧬 <b>REFER & EARN</b>\n━━━━━━━━━━━━━━━━━━━━\n🎁 Reward: <b>5%</b> of each referred user's verified successful deposit.\n👥 Total Referrals: <b>{count or 0}</b>\n💰 Total Referral Rewards: <b>{rewards:.2f} BDT</b>\n⚡ Referral Auto-Credit: <b>ON</b>\n\nYour referral link:\n<code>{link}</code>\n\nReferral reward is credited only after Admin approves the referred user's deposit.",parse_mode="HTML")
+ await m.answer(f" <b>REFER & EARN</b>\n━━━━━━━━━━━━━━━━━━━━\n Reward: <b>5%</b> of each referred user's verified successful deposit.\n Total Referrals: <b>{count or 0}</b>\n Total Referral Rewards: <b>{rewards:.2f} BDT</b>\n Referral Auto-Credit: <b>ON</b>\n\nYour referral link:\n<code>{link}</code>\n\nReferral reward is credited only after Admin approves the referred user's deposit.",parse_mode="HTML")
 async def cancel(m:Message,state:FSMContext):
  await state.clear(); await m.answer("Cancelled.",reply_markup=keyboard(m.from_user.id in ADMINS))
 async def health_server():
@@ -728,13 +730,16 @@ async def main():
  async with Session() as s:
   # Replace the old visible SMM categories with the user's new category set.
   new_category_names=[
-   "🐽 NEW Service Fast",
-   "💎 Facebook Service",
-   "✈️ Telegram Service",
-   "🪪 Instagram Service",
-   "🔥 TikTok Service",
+   "NEW Service Fast",
+   "Facebook Service",
+   "Telegram Service",
+   "Instagram Service",
+   "TikTok Service",
   ]
   existing=(await s.scalars(select(Category))).all()
+  for cat in existing:
+   cat.name=clean_emoji(cat.name).strip()[:120]
+  await s.flush()
   for cat in existing:
    if cat.kind=="topup" or "top-up" in cat.name.lower() or "top up" in cat.name.lower():
     cat.active=False
@@ -749,7 +754,7 @@ async def main():
    else:
     cat.kind="smm"; cat.active=True
   await s.flush()
-  telegram_cat=await s.scalar(select(Category).where(Category.name=="✈️ Telegram Service"))
+  telegram_cat=await s.scalar(select(Category).where(Category.name=="Telegram Service"))
   if telegram_cat:
    telegram_services=(await s.scalars(select(Service).where(Service.category_id==telegram_cat.id))).all()
    for item in telegram_services:
@@ -764,10 +769,10 @@ async def main():
  dp.message.register(rename_category,Command("renamecat")); dp.message.register(rename_service,Command("renameservice"))
  dp.message.register(set_price,Command("setprice")); dp.message.register(set_min_deposit_command,Command("setmindeposit")); dp.message.register(add_payment_method,Steps.payment_method); dp.message.register(set_payment_number,Steps.payment_number); dp.message.register(toggle_service,Command("toggleservice"))
  dp.message.register(delete_service,Command("deleteservice"))
- dp.message.register(services,F.text.in_({"Service","🛒 NEW ORDER"})); dp.message.register(order_category_text,Steps.order_category); dp.message.register(order_service_text,Steps.order_service); dp.message.register(account,F.text.in_({"My Account","💸 MONEY"}))
- dp.message.register(deposit_start,F.text.in_({"Deposit","💰 DEPOSIT"})); dp.message.register(balance,F.text=="Balance")
- dp.message.register(support,F.text.in_({"Support","🎧 SUPPORT"})); dp.message.register(refer,F.text.in_({"Refer","🧬 REFER & EARN"}))
- dp.message.register(orders,F.text.in_({"My Order","📦 MY ORDER"})); dp.message.register(price_info,F.text=="🔔 PRICE & INFO"); dp.message.register(admin,F.text=="Admin Panel")
+ dp.message.register(services,F.text.in_({"Service"," NEW ORDER"})); dp.message.register(order_category_text,Steps.order_category); dp.message.register(order_service_text,Steps.order_service); dp.message.register(account,F.text.in_({"My Account"," MONEY"}))
+ dp.message.register(deposit_start,F.text.in_({"Deposit"," DEPOSIT"})); dp.message.register(balance,F.text=="Balance")
+ dp.message.register(support,F.text.in_({"Support"," SUPPORT"})); dp.message.register(refer,F.text.in_({"Refer"," REFER & EARN"}))
+ dp.message.register(orders,F.text.in_({"My Order"," MY ORDER"})); dp.message.register(price_info,F.text==" PRICE & INFO"); dp.message.register(admin,F.text=="Admin Panel")
  dp.callback_query.register(category,F.data.startswith("cat:") | F.data.startswith("group:")); dp.callback_query.register(choose_service,F.data.startswith("svc:"))
  dp.callback_query.register(admin_action,F.data.startswith("adm:")); dp.callback_query.register(select_service_category,F.data.startswith("svcaddcat:")); dp.callback_query.register(deposit_review,F.data.startswith("dapprove:") | F.data.startswith("dreject:")); dp.callback_query.register(order_confirm,F.data=="order:confirm"); dp.callback_query.register(order_cancel,F.data=="order:cancel"); dp.callback_query.register(order_status_action,F.data.startswith("orderstatus:"))
  dp.message.register(quantity,Steps.qty); dp.message.register(target,Steps.target); dp.message.register(deposit_amount,Steps.deposit)
