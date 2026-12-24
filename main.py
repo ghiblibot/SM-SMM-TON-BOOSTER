@@ -171,7 +171,7 @@ async def target(m:Message,state:FSMContext):
   await state.clear(); return await m.answer("Service unavailable. আবার NEW ORDER থেকে শুরু করুন।",reply_markup=keyboard(m.from_user.id in ADMINS))
  q=int(data["quantity"]); total=(Decimal(v.price_per_1000).quantize(Decimal("0.01")) if v.pricing_type=="fixed" else (Decimal(q)*Decimal(v.price_per_1000)/Decimal(1000)).quantize(Decimal("0.01")))
  await state.update_data(target=link,estimated_total=str(total))
- await m.answer(f"🧾 <b>Confirm Your Order</b>\n━━━━━━━━━━━━━━━━━━━━\n📦 Service: <b>{v.name}</b>\n🔢 Quantity: <b>{q}</b>\n🔗 Target: {link}\n💵 Total Cost: <b>{total:.2f} BDT</b>\n\nConfirm করলে ব্যালেন্স থেকে টাকা কেটে Order Pending হবে।",parse_mode="HTML",reply_markup=inline([[("✅ Confirm Order","order:confirm"),("❌ Cancel","order:cancel")]]))
+ await m.answer(f"🧾 <b>Confirm Your Order</b>\n━━━━━━━━━━━━━━━━━━━━\n📦 Service: <b>{v.name}</b>\n"+(f"🔢 Quantity: <b>{q}</b>\n" if v.pricing_type!="fixed" else "")+f"🆔 Player UID / Target: <code>{link}</code>\n💵 Total Cost: <b>{total:.2f} BDT</b>\n\nConfirm করলে ব্যালেন্স থেকে টাকা কেটে Admin Pending হবে।",parse_mode="HTML",reply_markup=inline([[("✅ Confirm Order","order:confirm"),("❌ Cancel","order:cancel")]]))
 async def order_confirm(c:CallbackQuery,state:FSMContext):
  data=await state.get_data()
  if not all(k in data for k in ("service_id","quantity","target")):
@@ -313,7 +313,7 @@ async def admin_action(c:CallbackQuery,state:FSMContext):
   await c.message.answer("\n".join(f"{x.id}: {x.name} [{'ON' if x.active else 'OFF'}]" for x in xs) or "No categories.")
  elif a=="svcs":
   async with Session() as s: xs=(await s.execute(select(Service,Category.name).join(Category))).all()
-  await c.message.answer("\n".join(f"{v.id}: {cat} / {v.name} / {v.price_per_1000} per 1000" for v,cat in xs) or "No services.")
+  await c.message.answer("\n".join(f"{v.id}: {cat} / {v.name} / {v.price_per_1000} {'fixed price' if v.pricing_type=='fixed' else 'per 1000'}" for v,cat in xs) or "No services.")
  elif a=="delcat": await state.set_state(Steps.deletecat); await c.message.answer("Send category ID to delete.")
  await c.answer()
 async def add_category(m:Message,state:FSMContext):
@@ -474,7 +474,7 @@ async def main():
  dp.message.register(deposit_start,F.text.in_({"Deposit","💰 DEPOSIT"})); dp.message.register(balance,F.text=="Balance")
  dp.message.register(support,F.text.in_({"Support","🎧 SUPPORT"})); dp.message.register(refer,F.text.in_({"Refer","🧬 REFER & EARN"}))
  dp.message.register(orders,F.text.in_({"My Order","📦 MY ORDER"})); dp.message.register(services,F.text=="🔔 PRICE & INFO"); dp.message.register(admin,F.text=="Admin Panel")
- dp.callback_query.register(category,F.data.startswith("cat:")); dp.callback_query.register(choose_service,F.data.startswith("svc:"))
+ dp.callback_query.register(category,F.data.startswith("cat:") | F.data.startswith("group:")); dp.callback_query.register(choose_service,F.data.startswith("svc:"))
  dp.callback_query.register(admin_action,F.data.startswith("adm:")); dp.callback_query.register(deposit_review,F.data.startswith("dapprove:") | F.data.startswith("dreject:")); dp.callback_query.register(order_confirm,F.data=="order:confirm"); dp.callback_query.register(order_cancel,F.data=="order:cancel"); dp.callback_query.register(order_status_action,F.data.startswith("orderstatus:"))
  dp.message.register(quantity,Steps.qty); dp.message.register(target,Steps.target); dp.message.register(deposit_amount,Steps.deposit)
  dp.message.register(add_category,Steps.category); dp.message.register(add_service,Steps.service); dp.message.register(delete_category,Steps.deletecat)
