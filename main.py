@@ -14,7 +14,7 @@ logging.basicConfig(level=logging.INFO)
 log=logging.getLogger("sm-smm-booster")
 TOKEN=os.getenv("BOT_TOKEN","").strip()
 ADMINS={int(v) for v in os.getenv("ADMIN_IDS","").split(",") if v.strip().isdigit()}
-SUPPORT=os.getenv("SUPPORT_USERNAME","").strip().lstrip("@")
+SUPPORT=os.getenv("SUPPORT_USERNAME","akifahmmed12_2_0").strip().lstrip("@")
 DB=os.getenv("DATABASE_URL","").strip()
 if DB.startswith("postgres://"): DB=DB.replace("postgres://","postgresql+asyncpg://",1)
 elif DB.startswith("postgresql://"): DB=DB.replace("postgresql://","postgresql+asyncpg://",1)
@@ -225,7 +225,10 @@ async def delete_service(m:Message):
   await s.delete(x); await s.commit()
  await m.answer("Service deleted.")
 async def support(m:Message):
- await m.answer(f"Support: @{SUPPORT}" if SUPPORT else "Support contact not configured.")
+ if SUPPORT:
+  await m.answer(f"🎧 Customer Support\\n━━━━━━━━━━━━━━━━━━━━\\nPayment, order বা account সংক্রান্ত সমস্যায় Support Team-এর সাথে যোগাযোগ করুন।\\n\\n👤 @{SUPPORT}",reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Open Support Chat",url=f"https://t.me/{SUPPORT}")]]))
+ else:
+  await m.answer("Support contact not configured.")
 async def refer(m:Message,bot:Bot):
  me=await bot.get_me(); await m.answer(f"Your referral link:\nhttps://t.me/{me.username}?start={m.from_user.id}")
 async def cancel(m:Message,state:FSMContext):
