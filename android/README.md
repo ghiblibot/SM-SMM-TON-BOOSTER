@@ -10,4 +10,4 @@ This prototype does **not** send notification contents to a server, does not ver
 
 Open this `android/` folder in Android Studio and build the `app` debug variant. Package: `com.smteam.depositgateway`.
 
-The configured package IDs are defaults and must be checked against the exact installed Bangladesh app versions before release.
+The notification listener has an explicit allow-list only: bKash (`com.bKash.customerapp`), Nagad (`com.konasl.nagad`), Rocket (`com.dbbl.mbs.apps.main`), Upay (`bd.com.upay.customer`), Binance (`com.binance.dev`), and Bybit (`com.bybit.app`). All other package notifications are ignored. These IDs should still be checked against the user's installed app versions before release.
