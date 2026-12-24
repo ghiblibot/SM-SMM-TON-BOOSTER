@@ -91,6 +91,12 @@ class DepositCheckout(Base):
  payment_type:Mapped[str|None]=mapped_column(String(20),nullable=True)
  trx_id:Mapped[str|None]=mapped_column(String(100),unique=True,nullable=True)
  sender_phone:Mapped[str|None]=mapped_column(String(30),nullable=True)
+ crypto_rate:Mapped[Decimal|None]=mapped_column(Numeric(14,6),nullable=True)
+ crypto_usdt_amount:Mapped[Decimal|None]=mapped_column(Numeric(24,8),nullable=True)
+ crypto_wallet_address:Mapped[str|None]=mapped_column(String(64),nullable=True)
+ crypto_requested_bdt:Mapped[Decimal|None]=mapped_column(Numeric(14,2),nullable=True)
+ crypto_received_usdt:Mapped[Decimal|None]=mapped_column(Numeric(24,8),nullable=True)
+ crypto_proof_image:Mapped[str|None]=mapped_column(Text,nullable=True)
  status:Mapped[str]=mapped_column(String(32),default="choose_method")
 class SystemSetting(Base):
  __tablename__="system_settings"
@@ -1071,6 +1077,12 @@ async def main():
   await c.execute(text("ALTER TABLE categories ADD COLUMN IF NOT EXISTS kind VARCHAR(24) NOT NULL DEFAULT 'smm'"))
   await c.execute(text("ALTER TABLE services ADD COLUMN IF NOT EXISTS pricing_type VARCHAR(20) NOT NULL DEFAULT 'per_1000'"))
   await c.execute(text("ALTER TABLE deposit_checkouts ADD COLUMN IF NOT EXISTS payment_type VARCHAR(20)"))
+  await c.execute(text("ALTER TABLE deposit_checkouts ADD COLUMN IF NOT EXISTS crypto_rate NUMERIC(14,6)"))
+  await c.execute(text("ALTER TABLE deposit_checkouts ADD COLUMN IF NOT EXISTS crypto_usdt_amount NUMERIC(24,8)"))
+  await c.execute(text("ALTER TABLE deposit_checkouts ADD COLUMN IF NOT EXISTS crypto_wallet_address VARCHAR(64)"))
+  await c.execute(text("ALTER TABLE deposit_checkouts ADD COLUMN IF NOT EXISTS crypto_requested_bdt NUMERIC(14,2)"))
+  await c.execute(text("ALTER TABLE deposit_checkouts ADD COLUMN IF NOT EXISTS crypto_received_usdt NUMERIC(24,8)"))
+  await c.execute(text("ALTER TABLE deposit_checkouts ADD COLUMN IF NOT EXISTS crypto_proof_image TEXT"))
   await c.execute(text("ALTER TABLE payment_configs ADD COLUMN IF NOT EXISTS display_name VARCHAR(40) NOT NULL DEFAULT ''"))
   await c.execute(text("ALTER TABLE services ADD COLUMN IF NOT EXISTS provider_service_id VARCHAR(80)"))
   await c.execute(text("ALTER TABLE services ADD COLUMN IF NOT EXISTS provider_server_id INTEGER REFERENCES provider_servers(id)"))
@@ -1109,17 +1121,19 @@ async def main():
  dp.message.register(quantity,Steps.qty); dp.message.register(target,Steps.target); dp.message.register(deposit_amount,Steps.deposit)
  dp.message.register(add_category,Steps.category); dp.message.register(add_provider_server,Steps.add_server); dp.message.register(provider_url_input,Steps.provider_url); dp.message.register(provider_key_input,Steps.provider_key); dp.message.register(provider_markup_input,Steps.provider_markup); dp.message.register(service_name,Steps.service_name); dp.message.register(service_price,Steps.service_price); dp.message.register(edit_service_name,Steps.edit_service_name); dp.message.register(edit_service_price,Steps.edit_service_price); dp.message.register(add_service,Steps.service); dp.message.register(delete_category,Steps.deletecat); dp.message.register(set_min_deposit,Steps.min_deposit); dp.message.register(add_payment_method,Steps.payment_method); dp.message.register(set_payment_number,Steps.payment_number)
  import uvicorn
- from webapp import app as website_app
+ from webapp import app as website_app, crypto_deposit_poller
  config=uvicorn.Config(website_app,host="0.0.0.0",port=int(os.getenv("PORT","10000")),log_level="info")
  server=uvicorn.Server(config)
  web_task=asyncio.create_task(server.serve(),name="website")
  status_task=asyncio.create_task(provider_status_poller(bot),name="provider-status-poller")
  catalog_task=asyncio.create_task(provider_catalog_poller(),name="provider-catalog-poller")
+ crypto_task=asyncio.create_task(crypto_deposit_poller(bot),name="usdt-bep20-verifier")
  try:
   await dp.start_polling(bot)
  finally:
   status_task.cancel()
   catalog_task.cancel()
+  crypto_task.cancel()
   server.should_exit=True
   await web_task
   await bot.session.close(); await engine.dispose()
