@@ -76,6 +76,7 @@ class DepositCheckout(Base):
  deposit_id:Mapped[int]=mapped_column(ForeignKey("deposits.id",ondelete="CASCADE"),unique=True)
  token:Mapped[str]=mapped_column(String(96),unique=True,index=True)
  method:Mapped[str|None]=mapped_column(String(20),nullable=True)
+ payment_type:Mapped[str|None]=mapped_column(String(20),nullable=True)
  trx_id:Mapped[str|None]=mapped_column(String(100),unique=True,nullable=True)
  sender_phone:Mapped[str|None]=mapped_column(String(30),nullable=True)
  status:Mapped[str]=mapped_column(String(32),default="choose_method")
@@ -447,6 +448,7 @@ async def main():
   await c.execute(text("ALTER TABLE services ADD COLUMN IF NOT EXISTS max_quantity INTEGER NOT NULL DEFAULT 100000"))
   await c.execute(text("ALTER TABLE categories ADD COLUMN IF NOT EXISTS kind VARCHAR(24) NOT NULL DEFAULT 'smm'"))
   await c.execute(text("ALTER TABLE services ADD COLUMN IF NOT EXISTS pricing_type VARCHAR(20) NOT NULL DEFAULT 'per_1000'"))
+  await c.execute(text("ALTER TABLE deposit_checkouts ADD COLUMN IF NOT EXISTS payment_type VARCHAR(20)"))
  async with Session() as s:
   topup=await s.scalar(select(Category).where(Category.name.in_(["🎮 FREE FIRE TOP-UP","FREE FIRE TOP-UP"])))
   if topup is None:
