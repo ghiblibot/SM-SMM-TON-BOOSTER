@@ -43,6 +43,12 @@ async def seed_cpm():
         svc=await s.scalar(select(Service).where(Service.category_id==cat.id,Service.name=="CPM Campaign"))
         if svc is None:
             s.add(Service(category_id=cat.id,name="CPM Campaign",price_per_1000=Decimal("0"),active=True))
+        # Seed the BEP20 receiving wallet only when no admin-configured value exists.
+        wallet = os.getenv("USDT_BEP20_WALLET", "").strip()
+        if re.fullmatch(r"0x[a-fA-F0-9]{40}", wallet):
+            wallet_row = await s.get(SystemSetting, "usdt_bep20_wallet")
+            if wallet_row is None:
+                s.add(SystemSetting(key="usdt_bep20_wallet", value=wallet))
         # Seed manual payment methods from Render environment variables.
         for method, label, env_key in (("bkash","bKash","PAYMENT_BKASH_NUMBER"), ("nagad","Nagad","PAYMENT_NAGAD_NUMBER"), ("upay","উপায়","PAYMENT_UPAY_NUMBER"), ("rocket","Rocket","PAYMENT_ROCKET_NUMBER")):
             number = os.getenv(env_key, "").strip()
