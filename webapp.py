@@ -11,7 +11,8 @@ from aiogram import Bot
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, BufferedInputFile
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
-import secrets
+import secrets, logging
+log=logging.getLogger('sm-smm-booster-web')
 
 from main import Category, Service, Deposit, DepositCheckout, PaymentConfig, SystemSetting, User
 
