@@ -523,7 +523,7 @@ async def build_history_page(user_id:int,page:int):
   stamp=created.strftime("%d-%m-%Y %H:%M") if created else "সময় সংরক্ষিত নেই"
   if kind=="deposit":
    ck=extra
-   lines.extend([f"💳 Deposit ID: #{row.id}",f"💰 Amount: {Decimal(row.amount):.2f} BDT",f"📌 Status: {str(row.status).replace('_',' ').title()}",f"🏦 Method: {(ck.method if ck and ck.method else row.method or 'N/A')}",f"🧾 TrxID: {(ck.trx_id if ck and ck.trx_id else 'Not submitted')}",f"🕒 Date: {stamp}","━━━━━━━━━━━━━━━━━━━━"])
+   lines.extend([f"💳 Deposit ID: #{row.id}",f"💰 Amount: {Decimal(row.amount):.2f} BDT",f"📌 Status: {str(row.status).replace('_',' ').title()}",f"🏦 Method: {(ck.method if ck and ck.method else row.method or 'N/A')}",f"💳 Payment Type: {(ck.payment_type.replace('_',' ').title() if ck and ck.payment_type else 'N/A')}",f"📱 Sender: {(ck.sender_phone if ck and ck.sender_phone else 'N/A')}",f"🧾 TrxID: {(ck.trx_id if ck and ck.trx_id else 'Not submitted')}",f"🕒 Date: {stamp}","━━━━━━━━━━━━━━━━━━━━"])
   else:
    svc=extra
    lines.extend([f"🛒 Order ID: {row.provider_order_id or row.id}",f"🔖 Local Reference: #{row.id}",f"📦 Service: {svc.name if svc else 'Service unavailable'}",f"🔢 Quantity: {row.quantity}",f"💰 Paid: {Decimal(row.total):.2f} BDT",f"📌 Status: {str(row.status).replace('_',' ').title()}",f"🕒 Date: {stamp}","━━━━━━━━━━━━━━━━━━━━"])
