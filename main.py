@@ -211,7 +211,7 @@ async def deposit_amount(m:Message,state:FSMContext):
  await m.answer(f"🧾 <b>Deposit Request Created</b>\n━━━━━━━━━━━━━━━━━━━━\n🆔 Payment ID: <code>#{row.id}</code>\n💰 Amount: <b>{amount_text} BDT</b>\n\n👇 নিচের PAY NOW বাটনে চাপুন।\nটাকা পাঠানোর পর TrxID জমা দিন। Admin যাচাই করে Approve করলে ব্যালেন্স যোগ হবে।",parse_mode="HTML",reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="💳 PAY NOW",url=checkout_url)]]) if checkout_url else keyboard(m.from_user.id in ADMINS))
 async def admin(m:Message):
  if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
- await m.answer("🛠️ <b>SM SMM BOOSTER — Admin Panel</b>",parse_mode="HTML",reply_markup=inline([[("💳 Pending Deposits","adm:deposits")],[("➕ Add Category","adm:addcat"),("📂 Categories","adm:cats")],[("➕ Add Service","adm:addsvc"),("📋 Services","adm:svcs")],[("🗑️ Delete Category","adm:delcat")]]))
+ await m.answer("🛠️ <b>SM SMM BOOSTER — Admin Panel</b>",parse_mode="HTML",reply_markup=inline([[("💳 Pending Deposits","adm:deposits"),("📦 Pending Orders","adm:orders")],[("➕ Add Category","adm:addcat"),("📂 Categories","adm:cats")],[("➕ Add Service","adm:addsvc"),("📋 Services","adm:svcs")],[("🗑️ Delete Category","adm:delcat")]]))
 async def deposit_review(c:CallbackQuery):
  if c.from_user.id not in ADMINS: return await c.answer("Unauthorized",show_alert=True)
  action,raw=c.data.split(":",1); dep_id=int(raw)
@@ -223,16 +223,47 @@ async def deposit_review(c:CallbackQuery):
    u=await s.get(User,d.user_id)
    if not u: await c.answer("User not found",show_alert=True); return
    u.balance=Decimal(u.balance or 0)+Decimal(d.amount); d.status="approved"
+   if u.referred_by:
+    parent=await s.get(User,u.referred_by)
+    if parent:
+     reward=(Decimal(d.amount)*Decimal("0.05")).quantize(Decimal("0.01"))
+     parent.balance=Decimal(parent.balance or 0)+reward
+     parent.referral_rewards=Decimal(parent.referral_rewards or 0)+reward
   else: d.status="rejected"
   await s.commit(); user_id=d.user_id; amount=d.amount; status=d.status
  await c.message.edit_text(f"Deposit #{dep_id} — {status.upper()} · {amount} BDT")
  try: await c.bot.send_message(user_id,f"{'✅' if status=='approved' else '❌'} Deposit #{dep_id} {status.upper()}\nAmount: {amount} BDT" + ("\nBalance updated." if status=="approved" else ""))
  except Exception: pass
  await c.answer("Done")
+async def order_status_action(c:CallbackQuery):
+ if c.from_user.id not in ADMINS: return await c.answer("Unauthorized",show_alert=True)
+ _,status,raw=c.data.split(":",2); oid=int(raw)
+ async with Session() as s:
+  o=await s.get(Order,oid)
+  if not o: return await c.answer("Order not found",show_alert=True)
+  if o.status in ("completed","cancelled"): return await c.answer("Order already closed",show_alert=True)
+  if status=="cancelled":
+   if o.status!="pending_manual": return await c.answer("Only pending orders can be refunded",show_alert=True)
+   u=await s.get(User,o.user_id)
+   if u: u.balance=Decimal(u.balance)+Decimal(o.total)
+   o.status="cancelled"
+  elif status in ("processing","completed"): o.status=status
+  else: return await c.answer("Invalid status",show_alert=True)
+  await s.commit(); uid=o.user_id
+ await c.message.edit_reply_markup(reply_markup=None)
+ try: await c.bot.send_message(uid,f"📦 Order #{oid} status updated: {status.upper()}"+("\nAmount refunded to your balance." if status=="cancelled" else ""))
+ except Exception: pass
+ await c.answer("Order status updated")
 async def admin_action(c:CallbackQuery,state:FSMContext):
  if c.from_user.id not in ADMINS: return await c.answer("Unauthorized",show_alert=True)
  a=c.data.split(":")[1]
- if a=="deposits":
+ if a=="orders":
+  async with Session() as s: xs=(await s.scalars(select(Order).where(Order.status.in_(["pending_manual","processing"])).order_by(Order.id))).all()
+  if not xs: await c.message.answer("✅ No open orders.")
+  for o in xs:
+   async with Session() as s: v=await s.get(Service,o.service_id)
+   await c.message.answer(f"📦 Order #{o.id}\nUser: {o.user_id}\nService: {v.name if v else o.service_id}\nQuantity: {o.quantity}\nCost: {o.total} BDT\nStatus: {o.status}\nTarget: {o.target}",reply_markup=inline([[("⚙️ Processing",f"orderstatus:processing:{o.id}")],[("✅ Completed",f"orderstatus:completed:{o.id}")],[("↩️ Cancel + Refund",f"orderstatus:cancelled:{o.id}")]]))
+ elif a=="deposits":
   async with Session() as s: xs=(await s.scalars(select(Deposit).where(Deposit.status=="pending_review").order_by(Deposit.id))).all()
   if not xs: await c.message.answer("✅ No pending deposits.")
   for d in xs:
@@ -379,7 +410,7 @@ async def main():
  dp.message.register(support,F.text.in_({"Support","🎧 SUPPORT"})); dp.message.register(refer,F.text.in_({"Refer","🧬 REFER & EARN"}))
  dp.message.register(orders,F.text.in_({"My Order","📦 MY ORDER"})); dp.message.register(services,F.text=="🔔 PRICE & INFO"); dp.message.register(admin,F.text=="Admin Panel")
  dp.callback_query.register(category,F.data.startswith("cat:")); dp.callback_query.register(choose_service,F.data.startswith("svc:"))
- dp.callback_query.register(admin_action,F.data.startswith("adm:")); dp.callback_query.register(deposit_review,F.data.startswith("dapprove:") | F.data.startswith("dreject:"))
+ dp.callback_query.register(admin_action,F.data.startswith("adm:")); dp.callback_query.register(deposit_review,F.data.startswith("dapprove:") | F.data.startswith("dreject:")); dp.callback_query.register(order_confirm,F.data=="order:confirm"); dp.callback_query.register(order_cancel,F.data=="order:cancel"); dp.callback_query.register(order_status_action,F.data.startswith("orderstatus:"))
  dp.message.register(quantity,Steps.qty); dp.message.register(target,Steps.target); dp.message.register(deposit_amount,Steps.deposit)
  dp.message.register(add_category,Steps.category); dp.message.register(add_service,Steps.service); dp.message.register(delete_category,Steps.deletecat)
  import uvicorn
