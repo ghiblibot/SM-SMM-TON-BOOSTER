@@ -216,7 +216,7 @@ async def deposit_review(c:CallbackQuery):
  if c.from_user.id not in ADMINS: return await c.answer("Unauthorized",show_alert=True)
  action,raw=c.data.split(":",1); dep_id=int(raw)
  async with Session() as s:
-  d=await s.get(Deposit,dep_id)
+  d=await s.scalar(select(Deposit).where(Deposit.id==dep_id).with_for_update())
   if not d: await c.answer("Deposit not found",show_alert=True); return
   if d.status!="pending_review": await c.answer("Already processed",show_alert=True); return
   if action=="dapprove":
@@ -275,7 +275,7 @@ async def admin_action(c:CallbackQuery,state:FSMContext):
   async with Session() as s: cats=(await s.scalars(select(Category).order_by(Category.id))).all()
   if not cats: await c.message.answer("Create a category first.")
   else:
-   await state.set_state(Steps.service); await c.message.answer("Send: category_id | service name | price_per_1000\n"+ "\n".join(f"{x.id}: {x.name}" for x in cats))
+   await state.set_state(Steps.service); await c.message.answer("Send: category_id | service name | price_per_1000 | min_quantity | max_quantity\nExample: 1 | Telegram Members | 8.50 | 100 | 50000\n"+ "\n".join(f"{x.id}: {x.name}" for x in cats))
  elif a=="cats":
   async with Session() as s: xs=(await s.scalars(select(Category).order_by(Category.id))).all()
   await c.message.answer("\n".join(f"{x.id}: {x.name} [{'ON' if x.active else 'OFF'}]" for x in xs) or "No categories.")
@@ -293,12 +293,16 @@ async def add_category(m:Message,state:FSMContext):
  await state.clear(); await m.answer("Category created.")
 async def add_service(m:Message,state:FSMContext):
  try:
-  cid_s,name,price_s=[x.strip() for x in m.text.split("|",2)]; cid=int(cid_s); price=Decimal(price_s)
-  if not name or len(name)>160 or not price.is_finite() or price<0: raise ValueError()
- except Exception: return await m.answer("Format: category_id | service name | price_per_1000")
+  parts=[x.strip() for x in m.text.split("|")]
+  if len(parts) not in (3,5): raise ValueError()
+  cid=int(parts[0]); name=parts[1]; price=Decimal(parts[2])
+  min_q=int(parts[3]) if len(parts)==5 else 100
+  max_q=int(parts[4]) if len(parts)==5 else 100000
+  if not name or len(name)>160 or not price.is_finite() or price<0 or min_q<1 or max_q<min_q or max_q>10000000: raise ValueError()
+ except Exception: return await m.answer("Format: category_id | service name | price_per_1000 | min_quantity | max_quantity")
  async with Session() as s:
   if not await s.get(Category,cid): return await m.answer("Category not found.")
-  s.add(Service(category_id=cid,name=name,price_per_1000=price)); await s.commit()
+  s.add(Service(category_id=cid,name=name,price_per_1000=price,min_quantity=min_q,max_quantity=max_q)); await s.commit()
  await state.clear(); await m.answer("Service created.")
 async def delete_category(m:Message,state:FSMContext):
  try: cid=int(m.text.strip())
@@ -366,7 +370,15 @@ async def support(m:Message):
  else:
   await m.answer("Support contact not configured.")
 async def refer(m:Message,bot:Bot):
- me=await bot.get_me(); await m.answer(f"Your referral link:\nhttps://t.me/{me.username}?start={m.from_user.id}")
+ me=await bot.get_me()
+ async with Session() as s:
+  u=await s.get(User,m.from_user.id)
+  if u is None:
+   u=await ensure_user(s,m.from_user); await s.commit()
+  count=await s.scalar(select(func.count()).select_from(User).where(User.referred_by==m.from_user.id))
+  rewards=Decimal(u.referral_rewards or 0)
+ link=f"https://t.me/{me.username}?start={m.from_user.id}"
+ await m.answer(f"🧬 <b>REFER & EARN</b>\n━━━━━━━━━━━━━━━━━━━━\n🎁 Reward: <b>5%</b> of each referred user's verified successful deposit.\n👥 Total Referrals: <b>{count or 0}</b>\n💰 Total Referral Rewards: <b>{rewards:.2f} BDT</b>\n⚡ Referral Auto-Credit: <b>ON</b>\n\nYour referral link:\n<code>{link}</code>\n\nReferral reward is credited only after Admin approves the referred user's deposit.",parse_mode="HTML")
 async def cancel(m:Message,state:FSMContext):
  await state.clear(); await m.answer("Cancelled.",reply_markup=keyboard(m.from_user.id in ADMINS))
 async def health_server():
@@ -395,7 +407,12 @@ async def main():
  if not DB: raise RuntimeError("DATABASE_URL missing")
  engine=create_async_engine(DB,pool_pre_ping=True)
  Session=async_sessionmaker(engine,expire_on_commit=False)
- async with engine.begin() as c: await c.run_sync(Base.metadata.create_all)
+ async with engine.begin() as c:
+  await c.run_sync(Base.metadata.create_all)
+  # Safe additive migrations for databases created by earlier bot versions.
+  await c.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_rewards NUMERIC(14,2) NOT NULL DEFAULT 0"))
+  await c.execute(text("ALTER TABLE services ADD COLUMN IF NOT EXISTS min_quantity INTEGER NOT NULL DEFAULT 100"))
+  await c.execute(text("ALTER TABLE services ADD COLUMN IF NOT EXISTS max_quantity INTEGER NOT NULL DEFAULT 100000"))
  if not TOKEN:
   log.warning("BOT_TOKEN not set. Waiting for token to be added in Render Environment.")
   while not os.getenv("BOT_TOKEN","").strip(): await asyncio.sleep(30)
