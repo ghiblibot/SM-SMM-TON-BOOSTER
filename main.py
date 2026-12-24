@@ -200,8 +200,27 @@ def has_emoji(value):
  return any(ord(ch)>=0x1F000 or 0x2600<=ord(ch)<=0x27BF for ch in str(value))
 def ensure_message_emoji(value):
  value=clean_emoji(value)
- if has_emoji(value): return value
- return "💬 " + value
+ result=[]
+ for line in value.split("\n"):
+  stripped=line.strip()
+  if not stripped or all(ch in "━─—═ " for ch in stripped):
+   result.append(line); continue
+  if has_emoji(line):
+   result.append(line); continue
+  low=stripped.lower()
+  if "account overview" in low: icon="📋"
+  elif "telegram id" in low: icon="🆔"
+  elif "available balance" in low or low.startswith("balance"): icon="💰"
+  elif "total referrals" in low: icon="👥"
+  elif "referral reward" in low: icon="🎁"
+  elif "deposit" in low: icon="💳"
+  elif "order" in low: icon="🛒"
+  elif "support" in low: icon="🎧"
+  elif "price" in low: icon="💹"
+  elif "status" in low: icon="📌"
+  else: icon="💬"
+  result.append(icon+" "+line)
+ return "\n".join(result)
 def ensure_button_emoji(value):
  value=clean_emoji(value)
  if has_emoji(value): return value
