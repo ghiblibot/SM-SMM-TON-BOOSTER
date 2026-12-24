@@ -8,7 +8,7 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from aiogram import Bot
-from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, BufferedInputFile
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 import secrets
@@ -175,9 +175,13 @@ async def usdt_submit(token:str,payload:dict):
             bot=Bot(bot_token)
             try:
                 msg=f"🆕 USDT BEP20 Deposit\\n🧾 Deposit ID: #{d.id}\\n👤 User ID: {d.user_id}\\n💰 Requested: {ck.crypto_requested_bdt} BDT\\n₮ Required: {ck.crypto_usdt_amount} USDT\\n📈 Rate: 1 USD = {ck.crypto_rate} BDT\\n🔗 TXID: {tx}\\n⏳ Blockchain verification pending."
+                image_data=base64.b64decode(ck.crypto_proof_image.split(",",1)[1])
+                photo=BufferedInputFile(image_data,filename=f"usdt-proof-{d.id}.jpg")
                 for aid in admin_ids:
-                    try: await bot.send_message(aid,msg)
-                    except Exception: pass
+                    try: await bot.send_photo(aid,photo,caption=msg)
+                    except Exception:
+                        try: await bot.send_message(aid,msg)
+                        except Exception: pass
             finally: await bot.session.close()
         return {"ok":True,"message":"TXID ও Screenshot জমা হয়েছে। Blockchain confirmation যাচাই চলছে।","payment_id":d.id}
 
