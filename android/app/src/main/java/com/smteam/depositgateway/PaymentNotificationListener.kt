@@ -1,5 +1,6 @@
 package com.smteam.depositgateway
 
+import android.content.ComponentName
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 
@@ -13,6 +14,22 @@ class PaymentNotificationListener : NotificationListenerService() {
         "com.bybit.app" to "Bybit"
     )
 
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        getSharedPreferences("gateway", MODE_PRIVATE)
+            .edit()
+            .putBoolean("listener_connected", true)
+            .apply()
+    }
+
+    override fun onListenerDisconnected() {
+        getSharedPreferences("gateway", MODE_PRIVATE)
+            .edit()
+            .putBoolean("listener_connected", false)
+            .apply()
+        super.onListenerDisconnected()
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         val appName = allowed[sbn.packageName] ?: return
         val prefs = getSharedPreferences("gateway", MODE_PRIVATE)
@@ -22,11 +39,13 @@ class PaymentNotificationListener : NotificationListenerService() {
         val title = extras.getCharSequence("android.title")?.toString().orEmpty()
         val text = extras.getCharSequence("android.text")?.toString().orEmpty()
         val big = extras.getCharSequence("android.bigText")?.toString().orEmpty()
-        val body = listOf(title, text, big).filter { it.isNotBlank() }.distinct().joinToString(" — ")
+        val body = listOf(title, text, big)
+            .filter { it.isNotBlank() }
+            .distinct()
+            .joinToString(" — ")
         if (body.isBlank()) return
 
-        // Store only the latest selected-app notification locally for the prototype UI.
-        // No notification content is transmitted to any server in this prototype.
+        // Keep selected-app notification text locally; never forward other apps' notifications.
         prefs.edit().putString("last_event", "$appName: $body").apply()
     }
 }

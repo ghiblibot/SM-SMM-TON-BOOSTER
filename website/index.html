@@ -16,7 +16,11 @@ main{max-width:1100px;margin:28px auto;padding:0 16px}.intro{margin-bottom:22px}
 <div class="grid" id="catalog"><div class="card muted">Loading the latest service catalogue…</div></div>
 <section class="panel" id="adminPanel"><h2>Website Administrator Portal</h2><p class="small">এখানে শুধু Telegram অ্যাকাউন্টের দেশের কোড ও ফোন নম্বর যোগ/বাদ দেওয়া যাবে। সার্ভিস ও সব দাম শুধু Telegram বটের Administrator Portal থেকে নিয়ন্ত্রিত হবে।</p>
 <div class="row"><input id="countryCode" value="+880" placeholder="Country calling code (e.g. +880)"><input id="phoneNumber" inputmode="numeric" placeholder="Phone number (without country code)"><button class="btn primary" id="addTelegramAccount">Add Account Number</button></div>
-<div id="telegramAccounts"></div><hr style="border-color:var(--line);margin:20px 0"><h3>💳 Deposit Payment Configuration</h3><p class="small">এখানে সংরক্ষিত সক্রিয় পেমেন্ট নম্বরগুলো নিরাপদ ডিপোজিট চেকআউট পেজে প্রদর্শিত হবে।</p><div class="row"><select id="payMethod"><option value="bkash">bKash</option><option value="nagad">Nagad</option><option value="rocket">Rocket</option><option value="upay">উপায়</option></select><input id="payNumber" placeholder="Payment receiving number"><input id="payName" placeholder="Account holder name (optional)"><select id="payActive"><option value="true">Active</option><option value="false">Inactive</option></select><button class="btn primary" id="savePayConfig">Save Payment Details</button></div><div id="payConfigs"></div><hr style="border-color:var(--line);margin:20px 0"><h3>₮ USDT Deposit — BEP20 Wallet</h3><p class="small">USDT গ্রহণের জন্য আপনার নিজের BNB Smart Chain (BEP20) wallet address দিন। এটি checkout-এ Copy Address হিসেবে দেখাবে।</p><div class="row"><input id="usdtWalletAddress" placeholder="0x... BEP20 wallet address"><button class="btn primary" id="saveUsdtWallet">Save BEP20 Wallet</button></div><div class="small" id="usdtWalletStatus"></div><div id="message"></div><p class="small">এই প্যানেল নিরাপত্তার স্বার্থে এই প্যানেল Telegram OTP, Two-Step Verification password বা login session সংগ্রহ/সংরক্ষণ করে না। অ্যাকাউন্টে প্রবেশের জন্য Telegram-এর অফিসিয়াল অ্যাপ বা অনুমোদিত পদ্ধতি ব্যবহার করুন।</p></section></main>
+<div id="telegramAccounts"></div><hr style="border-color:var(--line);margin:20px 0"><h3>💳 Deposit Payment Configuration</h3><p class="small">এখানে সংরক্ষিত সক্রিয় পেমেন্ট নম্বরগুলো নিরাপদ ডিপোজিট চেকআউট পেজে প্রদর্শিত হবে।</p><div class="row"><select id="payMethod"><option value="bkash">bKash</option><option value="nagad">Nagad</option><option value="rocket">Rocket</option><option value="upay">উপায়</option></select><input id="payNumber" placeholder="Payment receiving number"><input id="payName" placeholder="Account holder name (optional)"><select id="payActive"><option value="true">Active</option><option value="false">Inactive</option></select><button class="btn primary" id="savePayConfig">Save Payment Details</button></div><div id="payConfigs"></div><hr style="border-color:var(--line);margin:20px 0"><h3>₮ USDT Deposit — BEP20 Wallet</h3><p class="small">USDT গ্রহণের জন্য আপনার নিজের BNB Smart Chain (BEP20) wallet address দিন। এটি checkout-এ Copy Address হিসেবে দেখাবে।</p><div class="row"><input id="usdtWalletAddress" placeholder="0x... BEP20 wallet address"><button class="btn primary" id="saveUsdtWallet">Save BEP20 Wallet</button></div><div class="small" id="usdtWalletStatus"></div><hr style="border-color:var(--line);margin:20px 0"><h3>📥 Deposit Confirmation & Pending Lists</h3>
+<p class="small">Order ID অথবা Amount দিয়ে খুঁজুন। প্রতিটি অর্ডারের Customer ID, Payment Method, Transaction ID ও Status দেখুন।</p>
+<div class="row"><input id="depositOrderSearch" inputmode="numeric" placeholder="Order ID"><input id="depositAmountSearch" inputmode="decimal" placeholder="Amount (BDT / USDT)"><select id="depositStatusFilter"><option value="all">All Deposits</option><option value="pending">Pending</option><option value="success">Success / Confirmed</option><option value="rejected">Rejected</option></select><button class="btn primary" id="searchDeposits">Search</button></div>
+<div id="depositResults" class="small"></div><div id="depositDetail" class="card" style="display:none;margin-top:12px"></div>
+<div id="message"></div><p class="small">এই প্যানেল নিরাপত্তার স্বার্থে এই প্যানেল Telegram OTP, Two-Step Verification password বা login session সংগ্রহ/সংরক্ষণ করে না। অ্যাকাউন্টে প্রবেশের জন্য Telegram-এর অফিসিয়াল অ্যাপ বা অনুমোদিত পদ্ধতি ব্যবহার করুন।</p></section></main>
 <script>
 let auth=null;
 const $=id=>document.getElementById(id);
@@ -26,7 +30,42 @@ async function refresh(){try{renderCatalog(await api('/api/catalog'))}catch(e){$
 $('refresh').onclick=refresh;
 $('cpmQuote').onclick=async()=>{try{const q=await api('/api/cpm/quote',{method:'POST',body:JSON.stringify({link:$('cpmLink').value,quantity:$('cpmQty').value,reaction:$('cpmReaction').value})});$('cpmResult').textContent='Estimated campaign cost: '+q.estimated_total+' (rate '+q.price_per_1000+' per 1,000 units). This is an estimate only; campaign ordering and payment are not enabled here.'}catch(e){$('cpmResult').textContent=e.message}};
 $('adminToggle').onclick=async()=>{if(!auth){const u=prompt('Enter your administrator username');if(u===null)return;const p=prompt('Enter your administrator password');if(p===null)return;auth=u+':'+p}try{await loadAdmin();$('adminPanel').classList.toggle('show')}catch(e){auth=null;alert(e.message)}};
-async function loadAdmin(){await loadPaymentConfigs();await loadUsdtWallet();const d=await api('/api/admin/telegram-accounts');const root=$('telegramAccounts');root.innerHTML='';if(!d.accounts.length){root.textContent='No account numbers have been configured yet.';return}for(const account of d.accounts){const line=document.createElement('div');line.className='service';const label=document.createElement('span');label.textContent=account.phone_number;const del=document.createElement('button');del.className='btn';del.textContent='Remove Number';del.onclick=()=>removeTelegramAccount(account.id);line.append(label,del);root.append(line)}}
+async function loadAdmin(){await loadPaymentConfigs();await loadUsdtWallet();await loadDeposits();const d=await api('/api/admin/telegram-accounts');const root=$('telegramAccounts');root.innerHTML='';if(!d.accounts.length){root.textContent='No account numbers have been configured yet.';return}for(const account of d.accounts){const line=document.createElement('div');line.className='service';const label=document.createElement('span');label.textContent=account.phone_number;const del=document.createElement('button');del.className='btn';del.textContent='Remove Number';del.onclick=()=>removeTelegramAccount(account.id);line.append(label,del);root.append(line)}}
+async function loadDeposits(){
+ const params=new URLSearchParams();
+ const oid=$('depositOrderSearch').value.trim(),amt=$('depositAmountSearch').value.trim();
+ if(oid)params.set('order_id',oid);if(amt)params.set('amount',amt);
+ params.set('status_filter',$('depositStatusFilter').value);
+ const d=await api('/api/admin/deposits?'+params.toString());
+ const root=$('depositResults');root.innerHTML='';
+ if(!d.deposits.length){root.textContent='এই অনুসন্ধানে কোনো Deposit পাওয়া যায়নি।';return}
+ for(const x of d.deposits){
+  const row=document.createElement('div');row.className='service';
+  const label=document.createElement('span');
+  label.textContent='#'+x.order_id+' · User '+x.user_id+' · '+x.amount+' BDT'+(x.usdt_amount?' / '+x.usdt_amount+' USDT':'')+' · '+(x.method||'Unknown')+' · '+x.status;
+  const btn=document.createElement('button');btn.className='btn';btn.textContent='View Details';btn.onclick=()=>showDepositDetail(x.order_id);
+  row.append(label,btn);root.append(row);
+ }
+}
+async function showDepositDetail(id){
+ const d=await api('/api/admin/deposits/'+id);const root=$('depositDetail');root.style.display='block';root.innerHTML='';
+ const fields=[['Order ID','#'+d.order_id],['Customer Telegram ID',d.user_id],['Customer Balance',d.customer_balance],['Amount (BDT)',d.amount],['Payment Method',d.method],['Status',d.status],['Transaction ID',d.transaction_id],['Sender Phone',d.sender_phone],['Payment Type',d.payment_type],['USDT Amount',d.usdt_amount],['USDT/BDT Rate',d.usdt_rate],['Receiving Wallet',d.wallet_address],['Checkout Status',d.checkout_status],['Created At',d.created_at]];
+ for(const pair of fields){if(pair[1]===null||pair[1]===undefined||pair[1]==='')continue;const p=document.createElement('p');p.textContent=pair[0]+': '+pair[1];root.append(p)}
+ if(d.receipt){const img=document.createElement('img');img.src=d.receipt;img.alt='Customer submitted deposit receipt';img.style.maxWidth='100%';img.style.maxHeight='420px';img.style.objectFit='contain';root.append(img)}
+ if(d.status==='pending_review'){
+  const actions=document.createElement('div');actions.className='row';
+  const approve=document.createElement('button');approve.className='btn primary';approve.textContent='Approve & Credit Balance';
+  approve.onclick=()=>decideDeposit(id,'approve');
+  const reject=document.createElement('button');reject.className='btn';reject.textContent='Reject';
+  reject.onclick=()=>decideDeposit(id,'reject');
+  actions.append(approve,reject);root.append(actions);
+ }
+}
+async function decideDeposit(id,action){
+ if(!confirm(action==='approve'?'যাচাই করা পেমেন্ট Approve করে ব্যালেন্স যোগ করবেন?':'এই Deposit Reject করবেন?'))return;
+ try{const r=await api('/api/admin/deposits/'+id+'/decision',{method:'POST',body:JSON.stringify({action})});$('depositDetail').insertAdjacentText('beforeend','\nUpdated: '+r.status+' · Credited: '+r.credited+' BDT');await loadDeposits()}catch(e){alert(e.message)}
+}
+$('searchDeposits').onclick=()=>loadDeposits().catch(e=>$('depositResults').textContent=e.message);
 async function loadPaymentConfigs(){const d=await api('/api/admin/payment-configs');$('payConfigs').innerHTML='';for(const x of d.methods){const p=document.createElement('div');p.className='service';p.textContent=({bkash:'bKash',nagad:'Nagad',rocket:'Rocket',upay:'উপায়'}[x.method]||x.name)+': '+(x.number||'Not set')+' · '+(x.active?'Active':'Inactive');$('payConfigs').append(p)}}
 async function loadUsdtWallet(){try{const d=await api('/api/admin/usdt-config');$('usdtWalletAddress').value=d.wallet_address||'';$('usdtWalletStatus').textContent=d.wallet_address?'BEP20 wallet configured.':'No USDT wallet configured yet.'}catch(e){$('usdtWalletStatus').textContent=e.message}}
 $('saveUsdtWallet').onclick=async()=>{try{const d=await api('/api/admin/usdt-config',{method:'POST',body:JSON.stringify({wallet_address:$('usdtWalletAddress').value.trim()})});$('usdtWalletStatus').textContent='BEP20 wallet saved successfully.'}catch(e){$('usdtWalletStatus').textContent=e.message}};
