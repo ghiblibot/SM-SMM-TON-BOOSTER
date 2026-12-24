@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from aiogram import Bot
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, BufferedInputFile
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 import secrets, logging
 log=logging.getLogger('sm-smm-booster-web')
@@ -155,6 +155,7 @@ async def usdt_quote(token:str):
         if not re.fullmatch(r"0x[a-fA-F0-9]{40}",wallet): raise HTTPException(503,"Admin has not configured a valid BEP20 wallet")
         chain=await _rpc("eth_chainId",[])
         if str(chain).lower()!="0x38": raise HTTPException(503,"BSC mainnet RPC unavailable")
+        await s.execute(text("SELECT pg_advisory_xact_lock(8675309)"))
         quote_block=await _rpc("eth_blockNumber",[])
         requested=Decimal(d.amount)
         base_amount=(requested/rate).quantize(Decimal("0.000001"),rounding=ROUND_DOWN)
