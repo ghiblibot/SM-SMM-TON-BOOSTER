@@ -7,6 +7,7 @@ on:
       - "main.py"
       - "webapp.py"
       - "website/**"
+      - "DEPOSIT_GATEWAY_SETUP.md"
       - ".github/workflows/build-android.yml"
   pull_request:
     paths:
@@ -22,6 +23,8 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
       - name: Check Python backend syntax
         run: python -m py_compile main.py webapp.py
       - name: Build debug APK
