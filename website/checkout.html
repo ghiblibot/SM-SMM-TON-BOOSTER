@@ -51,7 +51,7 @@ body.gateway-bkash{background:linear-gradient(145deg,#e2136e,#b90d58 58%,#f04b91
 <section id="cryptoForm" class="hidden" style="margin-top:18px">
 <div class="warning"><b>USDT — BEP20 ONLY</b><br>শুধু BNB Smart Chain (BEP20) নেটওয়ার্কে USDT পাঠাবেন। অন্য নেটওয়ার্কে পাঠালে অর্থ হারাতে পারেন।</div>
 <p><b>আপনাকে পাঠাতে হবে</b></p><div class="number-row"><div class="number" id="usdtAmount">লোড হচ্ছে...</div><button class="copy" id="copyUsdt" type="button">Copy USDT</button></div>
-<p class="muted" id="usdtRate"></p><p><b>Admin BEP20 Wallet Address</b></p><div class="number-row"><div class="number" id="usdtWallet" style="word-break:break-all"></div><button class="copy" id="copyWallet" type="button">Copy Address</button></div>
+<p class="muted" id="usdtRate"></p><p class="warning" id="usdtCountdown">⏳ পেমেন্টের জন্য ১০ মিনিট সময় পাবেন।</p><p><b>Admin BEP20 Wallet Address</b></p><div class="number-row"><div class="number" id="usdtWallet" style="word-break:break-all"></div><button class="copy" id="copyWallet" type="button">Copy Address</button></div>
 <label for="usdtTrx">BEP20 Transaction Hash (TXID)</label><input class="field" id="usdtTrx" autocomplete="off" placeholder="0x... Transaction Hash">
 <label for="usdtProof">Payment Screenshot Proof</label><input class="field" id="usdtProof" type="file" accept="image/*"><p class="muted" style="font-size:12px">সর্বোচ্চ 3 MB-এর screenshot দিন।</p>
 <button class="btn" id="submitUsdt" type="button">Submit USDT Deposit Proof</button>
@@ -94,8 +94,8 @@ $('submit').onclick=async()=>{if(!selected)return $('msg').textContent='অন�
  $('msg').textContent='✅ '+d.message+' Payment ID #'+d.payment_id;$('instructions').classList.add('hidden');$('methods').classList.add('hidden');
  }catch(e){$('msg').textContent='❌ '+e.message}finally{$('submit').disabled=false}};
 
-let usdtQuote=null;
-async function loadUsdtQuote(){$('usdtAmount').textContent='লাইভ রেট নেওয়া হচ্ছে...';try{usdtQuote=await api('/api/checkout/'+token+'/usdt-quote',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});$('usdtAmount').textContent=usdtQuote.usdt_amount+' USDT';$('usdtWallet').textContent=usdtQuote.wallet_address;$('usdtRate').textContent='লাইভ রেট: 1 USD = '+usdtQuote.usd_bdt_rate+' BDT · আপনার নির্বাচিত: '+usdtQuote.requested_bdt+' BDT';}catch(e){$('usdtAmount').textContent=e.message;$('usdtWallet').textContent='';}}
+let usdtQuote=null,usdtTimer=null;
+async function loadUsdtQuote(){$('usdtAmount').textContent='লাইভ রেট নেওয়া হচ্ছে...';try{usdtQuote=await api('/api/checkout/'+token+'/usdt-quote',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});$('usdtAmount').textContent=usdtQuote.usdt_amount+' USDT';$('usdtWallet').textContent=usdtQuote.wallet_address;$('usdtRate').textContent='লাইভ রেট: 1 USD = '+usdtQuote.usd_bdt_rate+' BDT · আপনার নির্বাচিত: '+usdtQuote.requested_bdt+' BDT';if(usdtTimer)clearInterval(usdtTimer);const deadline=new Date(usdtQuote.expires_at).getTime();const tick=()=>{const left=Math.max(0,Math.floor((deadline-Date.now())/1000));$('usdtCountdown').textContent=left>0?'⏳ বাকি সময়: '+Math.floor(left/60)+' মিনিট '+(left%60)+' সেকেন্ড':'⌛ ১০ মিনিট শেষ। এই সময়ের পরে পাঠানো ট্রানজেকশন স্বয়ংক্রিয়ভাবে গ্রহণ হবে না।';};tick();usdtTimer=setInterval(tick,1000);}catch(e){$('usdtAmount').textContent=e.message;$('usdtWallet').textContent='';}}
 async function copyText(value,button,label){try{await navigator.clipboard.writeText(value)}catch(e){const t=document.createElement('textarea');t.value=value;document.body.append(t);t.select();document.execCommand('copy');t.remove()}button.textContent='Copied!';setTimeout(()=>button.textContent=label,1500)}
 $('copyUsdt').onclick=()=>{if(usdtQuote)copyText(usdtQuote.usdt_amount,$('copyUsdt'),'Copy USDT')};
 $('copyWallet').onclick=()=>{if(usdtQuote)copyText(usdtQuote.wallet_address,$('copyWallet'),'Copy Address')};
