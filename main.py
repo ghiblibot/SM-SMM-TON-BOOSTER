@@ -371,24 +371,43 @@ async def order_confirm(c:CallbackQuery,state:FSMContext):
  async with Session() as s:
   u=await s.get(User,c.from_user.id); v=await s.get(Service,int(data["service_id"]))
   if not u or not v or not v.active: return await c.answer("User/service unavailable",show_alert=True)
+  if not v.provider_service_id or not v.provider_server_id: return await c.answer("এই সার্ভিসটি Provider-এ যুক্ত নয়। Admin-কে জানান।",show_alert=True)
   q=int(data["quantity"])
   if q<v.min_quantity or q>v.max_quantity: return await c.answer("Quantity limit changed. Please retry.",show_alert=True)
-  total=(Decimal(v.price_per_1000).quantize(Decimal("0.01")) if v.pricing_type=="fixed" else (Decimal(q)*Decimal(v.price_per_1000)/Decimal(1000)).quantize(Decimal("0.01")))
+  total=(Decimal(q)*Decimal(v.price_per_1000)/Decimal(1000)).quantize(Decimal("0.01"))
   if Decimal(u.balance)<total:
    await c.answer("Insufficient balance. আগে Deposit করুন।",show_alert=True)
-   await c.message.answer(f" পর্যাপ্ত Balance নেই।\nOrder Cost: {total:.2f} BDT\nAvailable: {Decimal(u.balance):.2f} BDT",reply_markup=keyboard(c.from_user.id in ADMINS))
+   await c.message.answer(f"পর্যাপ্ত Balance নেই।\nOrder Cost: {total:.2f} BDT\nAvailable: {Decimal(u.balance):.2f} BDT",reply_markup=keyboard(c.from_user.id in ADMINS))
    await state.clear(); return
+  server=await s.get(ProviderServer,v.provider_server_id)
+  if not server or not server.active or not server.api_url or not server.api_key:
+   return await c.answer("Provider API এখন configured নয়। অর্ডার নেওয়া হয়নি।",show_alert=True)
   u.balance=Decimal(u.balance)-total
-  row=Order(user_id=c.from_user.id,service_id=v.id,quantity=q,total=total,target=data["target"],status="pending_manual")
+  row=Order(user_id=c.from_user.id,service_id=v.id,quantity=q,total=total,target=data["target"],status="submitting")
   s.add(row); await s.commit(); await s.refresh(row)
-  oid=row.id; bal=u.balance; service_name=v.name
+  oid=row.id; bal=u.balance; service_name=v.name; provider_id=v.provider_service_id
  await state.clear()
- await c.message.edit_text(f" <b>Order Submitted</b>\n━━━━━━━━━━━━━━━━━━━━\n Order ID: <code>#{oid}</code>\n Service: <b>{service_name}</b>\n Quantity: <b>{q}</b>\n Paid: <b>{total:.2f} BDT</b>\n Status: <b>Pending (manual fulfillment)</b>\n Balance: <b>{bal:.2f} BDT</b>\n\nProvider automation এখনো সংযুক্ত নয়; Admin বাস্তবে কাজ সম্পন্ন না করা পর্যন্ত Completed দেখাবে না।",parse_mode="HTML",reply_markup=keyboard(c.from_user.id in ADMINS))
- for aid in ADMINS:
-  try:
-   await c.bot.send_message(aid,f" New order #{oid}\nUser: {c.from_user.id}\nService: {service_name}\nQty: {q}\nCost: {total} BDT\nTarget: {data['target']}",reply_markup=inline([[(" Processing",f"orderstatus:processing:{oid}")],[(" Completed",f"orderstatus:completed:{oid}")],[("↩ Cancel + Refund",f"orderstatus:cancelled:{oid}")]]))
-  except Exception: pass
- await c.answer("Order submitted")
+ try:
+  result=await provider_request(server.api_url,server.api_key,{"action":"add","service":provider_id,"link":data["target"],"quantity":str(q)})
+  if not isinstance(result,dict) or not result.get("order"):
+   raise RuntimeError(str(result.get("error","Provider order was not accepted")) if isinstance(result,dict) else "Invalid provider response")
+  external_id=str(result["order"])
+  async with Session() as s:
+   row=await s.get(Order,oid); row.provider_order_id=external_id; row.status="processing"; await s.commit()
+  await c.message.edit_text(f" <b>Order Submitted Successfully</b>\n━━━━━━━━━━━━━━━━━━━━\n Order ID: <code>#{oid}</code>\n Provider Order: <code>{external_id}</code>\n Service: <b>{service_name}</b>\n Quantity: <b>{q}</b>\n Paid: <b>{total:.2f} BDT</b>\n Status: <b>Processing</b>\n Balance: <b>{bal:.2f} BDT</b>",parse_mode="HTML",reply_markup=keyboard(c.from_user.id in ADMINS))
+  for aid in ADMINS:
+   try: await c.bot.send_message(aid,f"Auto order sent ✓\nLocal Order: #{oid}\nProvider Order: {external_id}\nUser: {c.from_user.id}\nService: {service_name}\nQuantity: {q}\nPaid: {total:.2f} BDT")
+   except Exception: pass
+  await c.answer("Order sent to provider")
+ except Exception as e:
+  async with Session() as s:
+   row=await s.get(Order,oid); u=await s.get(User,c.from_user.id)
+   if row and row.status=="submitting":
+    row.status="cancelled"
+    if u: u.balance=Decimal(u.balance or 0)+total
+    await s.commit()
+  await c.message.edit_text(" Provider order failed. আপনার টাকা Balance-এ ফেরত দেওয়া হয়েছে।\nকারণ: "+str(e)[:250],reply_markup=keyboard(c.from_user.id in ADMINS))
+  await c.answer("Provider rejected order",show_alert=True)
 async def order_cancel(c:CallbackQuery,state:FSMContext):
  await state.clear(); await c.message.edit_text(" Order cancelled. কোনো টাকা কাটা হয়নি।"); await c.answer()
 
