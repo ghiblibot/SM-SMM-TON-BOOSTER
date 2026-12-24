@@ -812,7 +812,7 @@ async def referral_percent_input(m:Message,state:FSMContext):
    await s.commit()
   await state.clear()
   await m.answer(f"Referral Bonus আপডেট হয়েছে: {val}%\nএখন থেকে নতুন approved deposit-এ এই হার প্রযোজ্য হবে।")
- async def add_provider_server(m:Message,state:FSMContext):
+async def add_provider_server(m:Message,state:FSMContext):
  if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
  name=(m.text or "").strip()
  if not name or len(name)>100: return await m.answer("Server name 1–100 characters-এর মধ্যে লিখুন।")
