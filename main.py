@@ -544,18 +544,17 @@ async def main():
   await c.execute(text("ALTER TABLE deposit_checkouts ADD COLUMN IF NOT EXISTS payment_type VARCHAR(20)"))
   await c.execute(text("ALTER TABLE payment_configs ADD COLUMN IF NOT EXISTS display_name VARCHAR(40) NOT NULL DEFAULT ''"))
  async with Session() as s:
-  topup=await s.scalar(select(Category).where(Category.name.in_(["🎮 FREE FIRE TOP-UP","FREE FIRE TOP-UP"])))
-  if topup is None:
-   topup=Category(name="🎮 FREE FIRE TOP-UP",kind="topup",active=True); s.add(topup); await s.flush()
-  else:
-   topup.name="🎮 FREE FIRE TOP-UP"; topup.kind="topup"; topup.active=True
-  packages=[("Weekly",158),("Monthly",788),("25 Diamond",22),("50 Diamond",38),("115 Diamond",79),("240 Diamond",158),("355 Diamond",240),("505 Diamond",340),("610 Diamond",400),("850 Diamond",558),("1090 Diamond",716),("1240 Diamond",800),("2530 Diamond",1600),("5060 Diamond",3200),("7590 Diamond",4800),("10120 Diamond",6400)]
-  for name,price in packages:
-   item=await s.scalar(select(Service).where(Service.category_id==topup.id,Service.name==name))
-   if item is None:
-    s.add(Service(category_id=topup.id,name=name,price_per_1000=Decimal(price),pricing_type="fixed",min_quantity=1,max_quantity=1,active=True))
-   else:
-    item.pricing_type="fixed"; item.min_quantity=1; item.max_quantity=1
+  # Keep all top-up records and order history, but disable every top-up category/service.
+  topup_categories=(await s.scalars(select(Category).where(
+   (Category.kind=="topup") | (Category.name.ilike("%top-up%")) | (Category.name.ilike("%top up%"))
+  ))).all()
+  topup_ids=[cat.id for cat in topup_categories]
+  for cat in topup_categories:
+   cat.active=False
+  if topup_ids:
+   topup_services=(await s.scalars(select(Service).where(Service.category_id.in_(topup_ids)))).all()
+   for item in topup_services:
+    item.active=False
   await s.commit()
  if not TOKEN:
   log.warning("BOT_TOKEN not set. Waiting for token to be added in Render Environment.")
