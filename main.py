@@ -113,6 +113,8 @@ def keyboard(admin=False):
 def order_keyboard(option_rows,admin=False):
  # During category/service selection, show only the order navigation buttons.
  return ReplyKeyboardMarkup(keyboard=styled_reply_rows(option_rows),resize_keyboard=True)
+def order_back_keyboard():
+ return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="⬅️ BACK",style="primary")]],resize_keyboard=True)
 async def handle_order_menu(m:Message,state:FSMContext):
  choice=(m.text or "").strip()
  if choice=="⬅️ MAIN MENU":
@@ -174,14 +176,16 @@ async def order_service_text(m:Message,state:FSMContext):
  async with Session() as s:
   v=await s.scalar(select(Service).where(Service.category_id==data.get("order_category_id"),Service.name==name,Service.active.is_(True)))
  if not v: return await m.answer("সঠিক সার্ভিস নির্বাচন করুন।")
- await state.update_data(service_id=v.id)
+ async with Session() as s: cat=await s.get(Category,v.category_id)
+ is_telegram=bool(cat and "telegram" in cat.name.lower())
+ await state.update_data(service_id=v.id,is_telegram_service=is_telegram)
  if v.pricing_type=="fixed":
   await state.update_data(quantity=1,estimated_total=str(Decimal(v.price_per_1000).quantize(Decimal("0.01"))))
   await state.set_state(Steps.target)
   await m.answer(f"🎮 {v.name}\\n💵 Price: {Decimal(v.price_per_1000):.2f} BDT\\nআপনার Free Fire Player UID দিন।",reply_markup=keyboard(m.from_user.id in ADMINS))
  else:
   await state.set_state(Steps.qty)
-  await m.answer(f"🔢 {v.name}\\n💵 Rate: {Decimal(v.price_per_1000):.2f} BDT / 1K\\n🔻 Minimum: {v.min_quantity}\\n🔺 Maximum: {v.max_quantity}\\nQuantity লিখুন।",reply_markup=keyboard(m.from_user.id in ADMINS))
+  await m.answer(f"🔢 {v.name}\\n💵 Rate: {Decimal(v.price_per_1000):.2f} BDT / 1K\\n🔻 Minimum: {v.min_quantity}\\n🔺 Maximum: {v.max_quantity}\\nQuantity লিখুন।",reply_markup=order_back_keyboard() if is_telegram else keyboard(m.from_user.id in ADMINS))
 async def price_info(m:Message):
  async with Session() as s:
   cats=(await s.scalars(select(Category).where(Category.active.is_(True),Category.kind!="topup").order_by(Category.id))).all()
@@ -228,6 +232,11 @@ async def choose_service(c:CallbackQuery,state:FSMContext):
  await c.answer()
 async def quantity(m:Message,state:FSMContext):
  data=await state.get_data()
+ if (m.text or "").strip()=="⬅️ BACK":
+  cid=data.get("order_category_id")
+  async with Session() as s: items=(await s.scalars(select(Service).where(Service.category_id==cid,Service.active.is_(True)).order_by(Service.id))).all()
+  await state.set_state(Steps.order_service)
+  return await m.answer("সার্ভিস নির্বাচন করুন:",reply_markup=order_keyboard([[KeyboardButton(text=v.name)] for v in items]+[[KeyboardButton(text="⬅️ BACK TO CATEGORIES")]]))
  async with Session() as s: v=await s.get(Service,data.get("service_id"))
  if not v or not v.active:
   await state.clear(); return await m.answer("এই সার্ভিসটি এখন unavailable।",reply_markup=keyboard(m.from_user.id in ADMINS))
@@ -240,18 +249,34 @@ async def quantity(m:Message,state:FSMContext):
  total=(Decimal(q)*Decimal(v.price_per_1000)/Decimal(1000)).quantize(Decimal("0.01"))
  await state.update_data(quantity=q,estimated_total=str(total))
  await state.set_state(Steps.target)
- await m.answer(f"🔗 <b>Submit Target Link</b>\n\n🔢 Quantity: <b>{q}</b>\n💵 Order Cost: <b>{total:.2f} BDT</b>\n\nএখন post/profile/video-এর সম্পূর্ণ public link পাঠান।\nExample:\n<code>https://t.me/example/123</code>\n\n↩️ Back করতে /cancel লিখুন।",parse_mode="HTML")
+ if data.get("is_telegram_service"):
+  await m.answer(f"🔗 <b>Telegram Channel Post Link দিন</b>\n\n🔢 Quantity: <b>{q}</b>\n💵 Order Cost: <b>{total:.2f} BDT</b>\n\nআপনার Telegram channel-এর নির্দিষ্ট post-এর link পাঠান।\nExample:\n<code>https://t.me/channelname/123</code>\n\nনিচে শুধু Back বাটন থাকবে।",parse_mode="HTML",reply_markup=order_back_keyboard())
+ else:
+  await m.answer(f"🔗 <b>Submit Target Link</b>\n\n🔢 Quantity: <b>{q}</b>\n💵 Order Cost: <b>{total:.2f} BDT</b>\n\nএখন post/profile/video-এর সম্পূর্ণ public link পাঠান।\nExample:\n<code>https://t.me/example/123</code>\n\n↩️ Back করতে /cancel লিখুন।",parse_mode="HTML")
 async def target(m:Message,state:FSMContext):
  link=(m.text or "").strip()
  data=await state.get_data()
+ if link=="⬅️ BACK" and data.get("is_telegram_service"):
+  async with Session() as s: v=await s.get(Service,data.get("service_id"))
+  if not v or not v.active:
+   await state.clear(); return await m.answer("Service unavailable.",reply_markup=keyboard(m.from_user.id in ADMINS))
+  await state.set_state(Steps.qty)
+  return await m.answer(f"🔢 <b>{v.name}</b>\n💵 Rate: <b>{Decimal(v.price_per_1000):.2f} BDT / 1K</b>\n🔻 Minimum: <b>{v.min_quantity}</b>\n🔺 Maximum: <b>{v.max_quantity}</b>\n\nQuantity লিখুন।",parse_mode="HTML",reply_markup=order_back_keyboard())
  async with Session() as s: v=await s.get(Service,data.get("service_id"))
  if v and v.pricing_type=="fixed":
   if not link.isdigit() or not 6<=len(link)<=15: return await m.answer("⚠️ সঠিক Free Fire Player UID দিন (৬–১৫ সংখ্যার)।")
  else:
   try:
-   u=urlparse(link); valid=u.scheme in ("https","http") and bool(u.netloc) and " " not in link and len(link)<=1000
+   u=urlparse(link)
+   if data.get("is_telegram_service"):
+    parts=[p for p in u.path.split("/") if p]
+    valid=u.scheme=="https" and u.netloc.lower() in ("t.me","www.t.me","telegram.me") and len(parts)>=2 and parts[-1].isdigit() and " " not in link and len(link)<=1000
+   else:
+    valid=u.scheme in ("https","http") and bool(u.netloc) and " " not in link and len(link)<=1000
   except Exception: valid=False
-  if not valid: return await m.answer("⚠️ Invalid Link. সম্পূর্ণ https:// link পাঠান।")
+  if not valid:
+   if data.get("is_telegram_service"): return await m.answer("⚠️ সঠিক Telegram channel post link দিন। Example: https://t.me/channelname/123")
+   return await m.answer("⚠️ Invalid Link. সম্পূর্ণ https:// link পাঠান।")
  if not v or not v.active:
   await state.clear(); return await m.answer("Service unavailable. আবার NEW ORDER থেকে শুরু করুন।",reply_markup=keyboard(m.from_user.id in ADMINS))
  q=int(data["quantity"]); total=(Decimal(v.price_per_1000).quantize(Decimal("0.01")) if v.pricing_type=="fixed" else (Decimal(q)*Decimal(v.price_per_1000)/Decimal(1000)).quantize(Decimal("0.01")))
