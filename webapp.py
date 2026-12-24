@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 import secrets
 
-from main import Category, Service
+from main import Category, Service, Deposit, DepositCheckout, PaymentConfig
 
 app = FastAPI(title="SM SMM BOOSTER")
 security = HTTPBasic()
@@ -57,6 +57,61 @@ async def cpm_quote(payload:dict):
         if not svc: raise HTTPException(503,"CPM service is not enabled")
         total=(Decimal(quantity)*Decimal(svc.price_per_1000)/Decimal(1000)).quantize(Decimal("0.01"))
         return {"service":"CPM Campaign","quantity":quantity,"reaction":reaction,"price_per_1000":str(svc.price_per_1000),"estimated_total":str(total),"status":"quote_only","message":"Quote only. No order is placed, no balance is charged, and no automated ad clicks/reactions are run."}
+
+@app.get("/checkout/{token}",include_in_schema=False)
+async def checkout_page(token:str):
+    return FileResponse(Path(__file__).parent/"website"/"checkout.html")
+
+@app.get("/api/checkout/{token}")
+async def checkout_info(token:str):
+    async with Session() as s:
+        ck=await s.scalar(select(DepositCheckout).where(DepositCheckout.token==token))
+        if not ck: raise HTTPException(404,"Payment link not found")
+        d=await s.get(Deposit,ck.deposit_id)
+        if not d: raise HTTPException(404,"Deposit not found")
+        configs=(await s.scalars(select(PaymentConfig).where(PaymentConfig.active.is_(True)))).all()
+        return {"payment_id":d.id,"amount":str(d.amount),"status":d.status,"method":ck.method,"methods":[{"method":x.method,"number":x.number,"account_name":x.account_name} for x in configs]}
+
+@app.post("/api/checkout/{token}/submit")
+async def checkout_submit(token:str,payload:dict):
+    method=str(payload.get("method","")).lower().strip()
+    trx=str(payload.get("trx_id","")).strip().upper()
+    phone=str(payload.get("sender_phone","")).strip()
+    if method not in ("bkash","nagad") or not trx or len(trx)>100:
+        raise HTTPException(400,"Choose a payment method and enter a valid TrxID")
+    async with Session() as s:
+        ck=await s.scalar(select(DepositCheckout).where(DepositCheckout.token==token))
+        if not ck: raise HTTPException(404,"Payment link not found")
+        d=await s.get(Deposit,ck.deposit_id)
+        if not d or d.status not in ("pending_payment","awaiting_gateway"):
+            raise HTTPException(409,"This deposit request is no longer open")
+        config=await s.scalar(select(PaymentConfig).where(PaymentConfig.method==method,PaymentConfig.active.is_(True)))
+        if not config: raise HTTPException(400,"This payment method is not available")
+        if await s.scalar(select(DepositCheckout).where(DepositCheckout.trx_id==trx)):
+            raise HTTPException(409,"This TrxID has already been submitted")
+        ck.method=method; ck.trx_id=trx; ck.sender_phone=phone[:30] or None; ck.status="pending_review"
+        d.method=method; d.status="pending_review"
+        await s.commit()
+        return {"ok":True,"message":"TrxID submitted. Admin verification is pending.","payment_id":d.id}
+
+@app.get("/api/admin/payment-configs",dependencies=[Depends(admin_auth)])
+async def get_payment_configs():
+    async with Session() as s:
+        rows=(await s.scalars(select(PaymentConfig).order_by(PaymentConfig.method))).all()
+        by={x.method:x for x in rows}
+        return {"methods":[{"method":k,"number":by[k].number if k in by else "","account_name":by[k].account_name if k in by else "","active":by[k].active if k in by else False} for k in ("bkash","nagad")]}
+
+@app.post("/api/admin/payment-configs")
+async def save_payment_config(payload:dict,auth:bool=Depends(admin_auth)):
+    method=str(payload.get("method","")).lower().strip(); number=str(payload.get("number","")).strip(); name=str(payload.get("account_name","")).strip(); active=bool(payload.get("active",False))
+    if method not in ("bkash","nagad"): raise HTTPException(400,"Choose bKash or Nagad")
+    if active and (not number or len(number)>40): raise HTTPException(400,"Enter a valid receiving number")
+    async with Session() as s:
+        row=await s.scalar(select(PaymentConfig).where(PaymentConfig.method==method))
+        if row is None: row=PaymentConfig(method=method,number=number,account_name=name,active=active); s.add(row)
+        else: row.number=number; row.account_name=name; row.active=active
+        await s.commit()
+        return {"ok":True,"method":method,"active":active}
 
 @app.get("/health")
 async def health():
