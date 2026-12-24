@@ -160,10 +160,11 @@ async def usdt_quote(token:str):
 
 @app.post("/api/checkout/{token}/usdt-submit")
 async def usdt_submit(token:str,payload:dict):
-    tx=str(payload.get("trx_id","")).strip()
+    tx=str(payload.get("trx_id","")).strip().lower()
     proof=str(payload.get("proof_image","")).strip()
     if not re.fullmatch(r"0x[a-fA-F0-9]{64}",tx): raise HTTPException(400,"সঠিক BEP20 Transaction Hash দিন।")
     if not proof.startswith("data:image/") or len(proof)>4500000: raise HTTPException(400,"সর্বোচ্চ 3 MB-এর Screenshot দিন।")
+    if not any(proof.startswith("data:image/"+kind) for kind in ("png","jpeg","webp")): raise HTTPException(400,"PNG, JPEG বা WEBP screenshot দিন।")
     try: base64.b64decode(proof.split(",",1)[1],validate=True)
     except Exception: raise HTTPException(400,"Screenshot file invalid")
     async with Session() as s:
@@ -180,10 +181,11 @@ async def usdt_submit(token:str,payload:dict):
             bot=Bot(bot_token)
             try:
                 msg=f"🆕 USDT BEP20 Deposit\\n🧾 Deposit ID: #{d.id}\\n👤 User ID: {d.user_id}\\n💰 Requested: {ck.crypto_requested_bdt} BDT\\n₮ Required: {ck.crypto_usdt_amount} USDT\\n📈 Rate: 1 USD = {ck.crypto_rate} BDT\\n🔗 TXID: {tx}\\n⏳ Blockchain verification pending."
+                proof_head=ck.crypto_proof_image.split(",",1)[0]
+                extension="png" if "png" in proof_head else ("webp" if "webp" in proof_head else "jpg")
                 image_data=base64.b64decode(ck.crypto_proof_image.split(",",1)[1])
-                photo=BufferedInputFile(image_data,filename=f"usdt-proof-{d.id}.jpg")
                 for aid in admin_ids:
-                    try: await bot.send_photo(aid,photo,caption=msg)
+                    try: await bot.send_photo(aid,BufferedInputFile(image_data,filename=f"usdt-proof-{d.id}.{extension}"),caption=msg)
                     except Exception:
                         try: await bot.send_message(aid,msg)
                         except Exception: pass
