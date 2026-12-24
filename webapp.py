@@ -5,6 +5,8 @@ from fastapi import FastAPI, Depends, HTTPException, status
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from aiogram import Bot
+from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 import secrets
@@ -106,6 +108,39 @@ async def checkout_submit(token:str,payload:dict):
         ck.method=method; ck.payment_type=payment_type; ck.trx_id=trx; ck.sender_phone=phone[:30]; ck.status="pending_review"
         d.method=method; d.status="pending_review"
         await s.commit()
+        # Notify every configured Telegram admin immediately after payment proof is saved.
+        admin_ids={int(v) for v in os.getenv("ADMIN_IDS","").split(",") if v.strip().isdigit()}
+        bot_token=os.getenv("BOT_TOKEN","").strip()
+        if admin_ids and bot_token:
+            bot=Bot(bot_token)
+            try:
+                payment_label=config.display_name or method.title()
+                payment_type_label={"send_money":"Send Money","cash_in":"Cash In"}.get(payment_type,payment_type)
+                notice=(
+                    "🆕 নতুন Deposit Payment Request\\n"
+                    "⏳ Status: PENDING REVIEW\\n"
+                    "━━━━━━━━━━━━━━━━━━\\n"
+                    f"🧾 Deposit ID: #{d.id}\\n"
+                    f"👤 User ID: {d.user_id}\\n"
+                    f"💰 Amount: {Decimal(d.amount):.2f} BDT\\n"
+                    f"🏦 Payment Method: {payment_label}\\n"
+                    f"📌 Payment Type: {payment_type_label}\\n"
+                    f"📱 Sender Number: {phone}\\n"
+                    f"🔖 TrxID: {trx}\\n"
+                    "━━━━━━━━━━━━━━━━━━\\n"
+                    "দয়া করে পেমেন্ট যাচাই করে Approve অথবা Reject করুন।"
+                )
+                keyboard=InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(text="✅ Approve",callback_data=f"dapprove:{d.id}"),
+                    InlineKeyboardButton(text="❌ Reject",callback_data=f"dreject:{d.id}")
+                ]])
+                for admin_id in admin_ids:
+                    try:
+                        await bot.send_message(admin_id,notice,reply_markup=keyboard)
+                    except Exception:
+                        pass
+            finally:
+                await bot.session.close()
         return {"ok":True,"message":"TrxID submitted. Admin verification is pending.","payment_id":d.id}
 
 @app.get("/api/admin/payment-configs",dependencies=[Depends(admin_auth)])
