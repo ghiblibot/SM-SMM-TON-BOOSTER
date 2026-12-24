@@ -7,8 +7,8 @@ class PaymentNotificationListener : NotificationListenerService() {
     private val allowed = mapOf(
         "com.bKash.customerapp" to "bKash",
         "com.konasl.nagad" to "Nagad",
-        "com.dbbl.mbanking.android" to "Rocket",
-        "bd.com.upay" to "Upay",
+        "com.dbbl.mbs.apps.main" to "Rocket",
+        "bd.com.upay.customer" to "Upay",
         "com.binance.dev" to "Binance",
         "com.bybit.app" to "Bybit"
     )
