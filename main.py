@@ -495,6 +495,10 @@ async def deposit_amount(m:Message,state:FSMContext):
   checkout=DepositCheckout(deposit_id=row.id,token=secrets.token_urlsafe(32),status="choose_method")
   s.add(checkout)
   await s.commit()
+ for aid in ADMINS:
+  try:
+   await m.bot.send_message(aid,f"🆕 নতুন Deposit Request\\n👤 User ID: {m.from_user.id}\\n💰 Amount: {a.quantize(Decimal('0.01')):.2f} BDT\\n🧾 Deposit ID: #{row.id}\\n⏳ Status: Payment submission pending")
+  except Exception: pass
  await state.clear()
  amount_text=f"{a.quantize(Decimal('0.01')):.2f}"
  base=os.getenv("PUBLIC_BASE_URL","").rstrip("/")
