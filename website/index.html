@@ -52,6 +52,18 @@ async function showDepositDetail(id){
  const fields=[['Order ID','#'+d.order_id],['Customer Telegram ID',d.user_id],['Customer Balance',d.customer_balance],['Amount (BDT)',d.amount],['Payment Method',d.method],['Status',d.status],['Transaction ID',d.transaction_id],['Sender Phone',d.sender_phone],['Payment Type',d.payment_type],['USDT Amount',d.usdt_amount],['USDT/BDT Rate',d.usdt_rate],['Receiving Wallet',d.wallet_address],['Checkout Status',d.checkout_status],['Created At',d.created_at]];
  for(const pair of fields){if(pair[1]===null||pair[1]===undefined||pair[1]==='')continue;const p=document.createElement('p');p.textContent=pair[0]+': '+pair[1];root.append(p)}
  if(d.receipt){const img=document.createElement('img');img.src=d.receipt;img.alt='Customer submitted deposit receipt';img.style.maxWidth='100%';img.style.maxHeight='420px';img.style.objectFit='contain';root.append(img)}
+ if(d.status==='pending_review'){
+  const actions=document.createElement('div');actions.className='row';
+  const approve=document.createElement('button');approve.className='btn primary';approve.textContent='Approve & Credit Balance';
+  approve.onclick=()=>decideDeposit(id,'approve');
+  const reject=document.createElement('button');reject.className='btn';reject.textContent='Reject';
+  reject.onclick=()=>decideDeposit(id,'reject');
+  actions.append(approve,reject);root.append(actions);
+ }
+}
+async function decideDeposit(id,action){
+ if(!confirm(action==='approve'?'যাচাই করা পেমেন্ট Approve করে ব্যালেন্স যোগ করবেন?':'এই Deposit Reject করবেন?'))return;
+ try{const r=await api('/api/admin/deposits/'+id+'/decision',{method:'POST',body:JSON.stringify({action})});$('depositDetail').insertAdjacentText('beforeend','\nUpdated: '+r.status+' · Credited: '+r.credited+' BDT');await loadDeposits()}catch(e){alert(e.message)}
 }
 $('searchDeposits').onclick=()=>loadDeposits().catch(e=>$('depositResults').textContent=e.message);
 async function loadPaymentConfigs(){const d=await api('/api/admin/payment-configs');$('payConfigs').innerHTML='';for(const x of d.methods){const p=document.createElement('div');p.className='service';p.textContent=({bkash:'bKash',nagad:'Nagad',rocket:'Rocket',upay:'উপায়'}[x.method]||x.name)+': '+(x.number||'Not set')+' · '+(x.active?'Active':'Inactive');$('payConfigs').append(p)}}
