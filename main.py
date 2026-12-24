@@ -242,9 +242,9 @@ async def health_server():
     line=await asyncio.wait_for(reader.readline(),timeout=5)
     if line in (b"\r\n",b"\n",b""): break
    path=request.decode("latin-1","ignore").split(" ")[1] if request else "/"
-   body=b"ok\\n" if path in ("/","/health") else b"not found\\n"
+   body=b"ok\n" if path in ("/","/health") else b"not found\n"
    status=b"200 OK" if path in ("/","/health") else b"404 Not Found"
-   writer.write(b"HTTP/1.1 "+status+b"\\r\\nContent-Type: text/plain\\r\\nContent-Length: "+str(len(body)).encode()+b"\\r\\nConnection: close\\r\\n\\r\\n"+body)
+   writer.write(b"HTTP/1.1 "+status+b"\r\nContent-Type: text/plain\\r\\nContent-Length: "+str(len(body)).encode()+b"\r\nConnection: close\\r\\n\\r\\n"+body)
    await writer.drain()
   except Exception:
    pass
