@@ -179,14 +179,21 @@ async def order_cancel(c:CallbackQuery,state:FSMContext):
  await state.clear(); await c.message.edit_text("❌ Order cancelled. কোনো টাকা কাটা হয়নি।"); await c.answer()
 
 async def account(m:Message):
- async with Session() as s: u=await s.get(User,m.from_user.id); u=u or await ensure_user(s,m.from_user); await s.commit()
- await m.answer(f"Account ID: {u.id}\nBalance: {u.balance}")
+ async with Session() as s:
+  u=await s.get(User,m.from_user.id)
+  if u is None: u=await ensure_user(s,m.from_user); await s.commit()
+  rewards=Decimal(u.referral_rewards or 0)
+  referrals=await s.scalar(select(func.count()).select_from(User).where(User.referred_by==m.from_user.id))
+  balance_now=Decimal(u.balance or 0)
+ await m.answer(f"💼 <b>Account Overview</b>\n━━━━━━━━━━━━━━━━━━━━\n👤 Telegram ID: <code>{u.id}</code>\n💰 Available Balance: <b>{balance_now:.2f} BDT</b>\n👥 Total Referrals: <b>{referrals or 0}</b>\n🎁 Referral Rewards: <b>{rewards:.2f} BDT</b>",parse_mode="HTML")
 async def balance(m:Message):
  async with Session() as s: u=await s.get(User,m.from_user.id)
  await m.answer(f"Balance: {u.balance if u else 0}")
 async def orders(m:Message):
  async with Session() as s: rows=(await s.scalars(select(Order).where(Order.user_id==m.from_user.id).order_by(Order.id.desc()).limit(10))).all()
- await m.answer("\n".join(f"#{o.id} · {o.quantity} units · {o.total} · {o.status}" for o in rows) or "No orders yet.")
+ if not rows: return await m.answer("📦 এখনো কোনো Order নেই।")
+ labels={"pending_manual":"Pending review","processing":"Processing","completed":"Completed","cancelled":"Cancelled"}
+ await m.answer("📦 <b>My Recent Orders</b>\n━━━━━━━━━━━━━━━━━━━━\n"+"\n".join(f"🆔 #{o.id} · {o.quantity} units · {Decimal(o.total):.2f} BDT · {labels.get(o.status,o.status)}" for o in rows),parse_mode="HTML")
 async def deposit_start(m:Message,state:FSMContext):
  await state.set_state(Steps.deposit)
  await m.answer("💳 Add Balance\n\nআপনি কত টাকা deposit করতে চান, amount লিখুন।\n\n🔻 Minimum Deposit: 10.00 BDT\n📝 Example: 100\n\n↩️ Cancel করতে /cancel লিখুন।")
@@ -243,7 +250,7 @@ async def order_status_action(c:CallbackQuery):
   if not o: return await c.answer("Order not found",show_alert=True)
   if o.status in ("completed","cancelled"): return await c.answer("Order already closed",show_alert=True)
   if status=="cancelled":
-   if o.status!="pending_manual": return await c.answer("Only pending orders can be refunded",show_alert=True)
+   if o.status not in ("pending_manual","processing"): return await c.answer("Only open orders can be refunded",show_alert=True)
    u=await s.get(User,o.user_id)
    if u: u.balance=Decimal(u.balance)+Decimal(o.total)
    o.status="cancelled"
