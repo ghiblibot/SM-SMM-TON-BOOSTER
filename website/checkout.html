@@ -1,8 +1,80 @@
-<!doctype html><html lang="bn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SM SMM BOOSTER • Checkout</title><style>
-*{box-sizing:border-box}body{margin:0;background:#0b1020;color:#eef3ff;font:15px system-ui;padding:22px}.wrap{max-width:520px;margin:25px auto;background:#151d33;border:1px solid #293550;border-radius:18px;padding:22px}.brand{font-size:21px;font-weight:800}.muted{color:#9eabc5}.amount{font-size:30px;font-weight:800;color:#5eead4;margin:8px 0 18px}.method{display:block;width:100%;padding:14px;margin:10px 0;border:1px solid #40506f;border-radius:12px;background:#202c46;color:#fff;text-align:left;font-weight:700}.method.active{border-color:#5eead4}.field{width:100%;padding:13px;margin:8px 0;border:1px solid #40506f;border-radius:10px;background:#0b1020;color:#fff}.btn{width:100%;padding:14px;border:0;border-radius:11px;background:#5eead4;color:#06221f;font-weight:800;margin-top:12px}.hidden{display:none}#msg{margin-top:12px;line-height:1.5}</style></head><body><main class="wrap"><div class="brand">💳 SM SMM BOOSTER</div><p class="muted">Secure Manual Payment Checkout</p><div id="loading">Loading payment details…</div><section id="content" class="hidden"><p class="muted">Payment ID: <b id="pid"></b></p><div class="amount" id="amount"></div><p>আপনার পছন্দের পেমেন্ট মাধ্যম নির্বাচন করুন:</p><div id="methods"></div><section id="instructions" class="hidden"><h3 id="methodTitle"></h3><p>নিচের নম্বরে <b>ঠিক একই পরিমাণ টাকা</b> Send Money করুন।</p><div class="amount" id="payAmount"></div><p>প্রাপক নম্বর: <b id="number"></b></p><p id="accountName" class="muted"></p><p class="muted">টাকা পাঠানোর পর Transaction ID (TrxID) লিখে Submit করুন। ভুল বা ভুয়া TrxID দিলে Deposit Approve হবে না।</p><input class="field" id="phone" placeholder="আপনার যে নম্বর থেকে পাঠিয়েছেন"><input class="field" id="trx" placeholder="Transaction ID (TrxID)"><button class="btn" id="submit">📨 Submit Payment Details</button></section><div id="msg"></div></section><p class="muted" style="font-size:12px;margin-top:22px">⚠️ টাকা পাঠানোর আগে নম্বর ও পরিমাণ মিলিয়ে নিন। Admin যাচাই করে Approve না করা পর্যন্ত ব্যালেন্স যোগ হবে না।</p></main><script>
-const token=location.pathname.split('/').pop();let data,selected=null;const $=id=>document.getElementById(id);
+<!doctype html>
+<html lang="bn">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SM SMM BOOSTER • Secure Checkout</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:#0b1020;color:#eef3ff;font:15px system-ui,-apple-system,sans-serif;padding:18px}
+.wrap{max-width:520px;margin:18px auto;background:#151d33;border:1px solid #293550;border-radius:20px;padding:22px;box-shadow:0 18px 55px #0005}
+.brand{font-size:20px;font-weight:850;letter-spacing:.2px}.muted{color:#9eabc5}.amount{font-size:30px;font-weight:850;color:#5eead4;margin:7px 0 15px}
+.summary{background:#0e172b;border:1px solid #34425f;border-radius:13px;padding:13px;margin:14px 0}
+.methods{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:14px 0}
+.method{min-height:105px;border:2px solid #40506f;border-radius:15px;background:#202c46;color:white;padding:13px;text-align:center;cursor:pointer}
+.method.active{border-color:#5eead4;background:#243b4b}.logo{display:flex;align-items:center;justify-content:center;height:42px;font-size:24px;font-weight:900;letter-spacing:-1px;margin-bottom:5px}
+.bkash-logo{color:#e2136e}.nagad-logo{color:#f58220}.method small{display:block;color:#c3cee2;font-size:12px}
+.panel{background:#0e172b;border:1px solid #34425f;border-radius:14px;padding:15px;margin-top:14px}
+.warning{background:#392b19;border:1px solid #8b6428;color:#ffe4ad;padding:12px;border-radius:11px;line-height:1.55;margin:12px 0}
+.type-option{display:flex;align-items:center;gap:9px;background:#202c46;padding:11px;border:1px solid #40506f;border-radius:10px;margin:8px 0}
+.number-row{display:flex;gap:8px;align-items:center;margin:8px 0 14px}.number{font-size:21px;font-weight:850;letter-spacing:.5px;word-break:break-word}
+.copy{border:1px solid #5eead4;background:#123b3b;color:#bafff4;border-radius:9px;padding:10px 12px;font-weight:750;white-space:nowrap}
+.field{width:100%;padding:14px;margin:7px 0 12px;border:1px solid #40506f;border-radius:10px;background:#0b1020;color:#fff;font:inherit}
+.btn{width:100%;padding:14px;border:0;border-radius:11px;background:#5eead4;color:#06221f;font-weight:850;font-size:15px;margin-top:8px;cursor:pointer}
+.btn:disabled{opacity:.55;cursor:not-allowed}.hidden{display:none}#msg{margin-top:13px;line-height:1.6;overflow-wrap:anywhere}
+@media(max-width:380px){.wrap{padding:16px}.methods{gap:8px}.method{padding:10px}.number{font-size:18px}}
+</style></head>
+<body><main class="wrap">
+<div class="brand">💳 SM SMM BOOSTER</div><p class="muted">Secure Manual Payment Checkout</p>
+<div id="loading">পেমেন্টের তথ্য লোড হচ্ছে…</div>
+<section id="content" class="hidden">
+<div class="summary"><div class="muted">Payment ID: <b id="pid"></b></div><div class="muted">আপনার নির্বাচিত Deposit Amount</div><div class="amount" id="amount"></div></div>
+<p>পেমেন্ট মাধ্যম নির্বাচন করুন:</p><div class="methods" id="methods"></div>
+<section id="instructions" class="panel hidden">
+<h3 id="methodTitle" style="margin:0 0 8px"></h3>
+<div class="warning"><b>গুরুত্বপূর্ণ নির্দেশনা</b><br>আপনি বট থেকে <b id="exactAmount"></b> নির্বাচন করেছেন। এর চেয়ে কম বা বেশি টাকা পাঠাবেন না। অবশ্যই নির্ধারিত পদ্ধতিতে পেমেন্ট করবেন। অন্য পদ্ধতিতে টাকা পাঠালে পেমেন্ট গ্রহণ করা হবে না।</div>
+<div id="paymentTypes" class="hidden">
+<p style="margin-bottom:7px"><b>Nagad পেমেন্টের ধরন নির্বাচন করুন</b></p>
+<label class="type-option"><input type="radio" name="paymentType" value="send_money" checked> Send Money</label>
+<label class="type-option"><input type="radio" name="paymentType" value="cash_in"> Cash In</label>
+</div>
+<div id="bkashRule" class="muted">bKash-এ শুধুমাত্র <b>Send Money</b> করবেন।</div>
+<p class="muted" style="margin-bottom:4px">যে নম্বরে টাকা পাঠাবেন</p>
+<div class="number-row"><div class="number" id="number"></div><button class="copy" id="copyBtn" type="button">Copy Number</button></div>
+<p class="muted" style="font-size:13px">পেমেন্ট করার পর নিচের তথ্যগুলো পূরণ করুন।</p>
+<label for="phone">যে নম্বর থেকে টাকা পাঠিয়েছেন (Sender Number)</label>
+<input class="field" id="phone" inputmode="numeric" autocomplete="tel" placeholder="আপনার মোবাইল নম্বর">
+<label for="trx">Transaction ID (TrxID)</label>
+<input class="field" id="trx" autocomplete="off" placeholder="আপনার TrxID লিখুন">
+<button class="btn" id="submit" type="button">পেমেন্ট তথ্য Submit করুন</button>
+</section><div id="msg" role="status"></div>
+</section>
+<p class="muted" style="font-size:12px;margin-top:22px">⚠️ Admin আপনার জমা দেওয়া Transaction ID যাচাই করে Approve করলে Balance যোগ হবে। একই TrxID একাধিকবার ব্যবহার করা যাবে না।</p>
+</main>
+<script>
+const token=location.pathname.split('/').pop();let data=null,selected=null;const $=id=>document.getElementById(id);
 async function api(url,opts){const r=await fetch(url,opts);const d=await r.json();if(!r.ok)throw Error(d.detail||'Request failed');return d}
-async function init(){try{data=await api('/api/checkout/'+token);$('loading').classList.add('hidden');$('content').classList.remove('hidden');$('pid').textContent='#'+data.payment_id;$('amount').textContent=data.amount+' BDT';$('payAmount').textContent=data.amount+' BDT';if(!data.methods.length){$('methods').textContent='এই মুহূর্তে কোনো পেমেন্ট মাধ্যম চালু নেই। Admin-এর সাথে যোগাযোগ করুন।';return}for(const x of data.methods){const b=document.createElement('button');b.className='method';b.textContent=(x.method==='bkash'?'🩷 bKash':'🟠 Nagad')+' — '+x.number;b.onclick=()=>choose(x,b);$('methods').append(b)}}catch(e){$('loading').textContent=e.message}}
-function choose(x,b){selected=x;document.querySelectorAll('.method').forEach(n=>n.classList.remove('active'));b.classList.add('active');$('instructions').classList.remove('hidden');$('methodTitle').textContent=x.method==='bkash'?'🩷 bKash Send Money':'🟠 Nagad Send Money';$('number').textContent=x.number;$('accountName').textContent=x.account_name?'Account name: '+x.account_name:''}
-$('submit').onclick=async()=>{if(!selected)return $('msg').textContent='Payment method নির্বাচন করুন।';$('submit').disabled=true;try{const d=await api('/api/checkout/'+token+'/submit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({method:selected.method,trx_id:$('trx').value,sender_phone:$('phone').value})});$('msg').textContent='✅ '+d.message+' Payment ID #'+d.payment_id;$('instructions').classList.add('hidden')}catch(e){$('msg').textContent='❌ '+e.message}finally{$('submit').disabled=false}};
-init();</script></body></html>
+async function init(){try{
+ data=await api('/api/checkout/'+token);$('loading').classList.add('hidden');$('content').classList.remove('hidden');
+ $('pid').textContent='#'+data.payment_id;$('amount').textContent=data.amount+' BDT';$('exactAmount').textContent=data.amount+' BDT';
+ if(!data.methods.length){$('methods').textContent='এই মুহূর্তে কোনো পেমেন্ট মাধ্যম চালু নেই। Admin-এর সাথে যোগাযোগ করুন।';return}
+ for(const x of data.methods){const b=document.createElement('button');b.type='button';b.className='method';
+ const logo=document.createElement('span');logo.className='logo '+(x.method==='bkash'?'bkash-logo':'nagad-logo');logo.textContent=x.method==='bkash'?'bKash':'Nagad';
+ const hint=document.createElement('small');hint.textContent='Tap to select';
+ b.append(logo,hint);b.onclick=()=>choose(x,b);$('methods').append(b)}
+ }catch(e){$('loading').textContent=e.message}}
+function choose(x,b){selected=x;document.querySelectorAll('.method').forEach(n=>n.classList.remove('active'));b.classList.add('active');
+ $('instructions').classList.remove('hidden');$('msg').textContent='';
+ const bk=x.method==='bkash';$('methodTitle').textContent=bk?'bKash Payment':'Nagad Payment';
+ $('number').textContent=x.number;$('paymentTypes').classList.toggle('hidden',bk);$('bkashRule').classList.toggle('hidden',!bk);
+}
+$('copyBtn').onclick=async()=>{if(!selected)return;try{await navigator.clipboard.writeText(selected.number);$('copyBtn').textContent='Copied!'}catch(e){const t=document.createElement('textarea');t.value=selected.number;document.body.append(t);t.select();document.execCommand('copy');t.remove();$('copyBtn').textContent='Copied!'}setTimeout(()=>$('copyBtn').textContent='Copy Number',1800)};
+$('submit').onclick=async()=>{if(!selected)return $('msg').textContent='আগে পেমেন্ট মাধ্যম নির্বাচন করুন।';
+ const phone=$('phone').value.trim().replace(/[ -]/g,'');const trx=$('trx').value.trim();
+ if(!/^\d{10,14}$/.test(phone))return $('msg').textContent='সঠিক Sender Number লিখুন।';
+ if(!trx)return $('msg').textContent='Transaction ID (TrxID) লিখুন।';
+ const paymentType=selected.method==='bkash'?'send_money':document.querySelector('input[name="paymentType"]:checked')?.value;
+ $('submit').disabled=true;
+ try{const d=await api('/api/checkout/'+token+'/submit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({method:selected.method,payment_type:paymentType,trx_id:trx,sender_phone:phone})});
+ $('msg').textContent='✅ '+d.message+' Payment ID #'+d.payment_id;$('instructions').classList.add('hidden');$('methods').classList.add('hidden');
+ }catch(e){$('msg').textContent='❌ '+e.message}finally{$('submit').disabled=false}};
+init();
+</script></body></html>
