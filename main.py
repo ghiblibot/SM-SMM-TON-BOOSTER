@@ -127,26 +127,26 @@ def styled_reply_rows(rows):
   result.append(styled)
  return result
 def keyboard(admin=False):
- rows=[[KeyboardButton(text=" NEW ORDER"),KeyboardButton(text=" MONEY")],[KeyboardButton(text=" DEPOSIT"),KeyboardButton(text=" SUPPORT")],[KeyboardButton(text=" PRICE & INFO"),KeyboardButton(text=" REFER & EARN")],[KeyboardButton(text=" MY ORDER")]]
+ rows=[[KeyboardButton(text="🛒 NEW ORDER"),KeyboardButton(text="💸 MONEY")],[KeyboardButton(text="💰 DEPOSIT"),KeyboardButton(text="🎧 SUPPORT")],[KeyboardButton(text="🔔 PRICE & INFO"),KeyboardButton(text="🧬 REFER & EARN")],[KeyboardButton(text="📦 MY ORDER")]]
  if admin: rows.append([KeyboardButton(text="Admin Panel")])
  return ReplyKeyboardMarkup(keyboard=styled_reply_rows(rows),resize_keyboard=True)
 def order_keyboard(option_rows,admin=False):
  # During category/service selection, show only the order navigation buttons.
  return ReplyKeyboardMarkup(keyboard=styled_reply_rows(option_rows),resize_keyboard=True)
 def order_back_keyboard():
- return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="⬅ BACK",style="primary")]],resize_keyboard=True)
+ return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="⬅️ BACK",style="primary")]],resize_keyboard=True)
 async def handle_order_menu(m:Message,state:FSMContext):
  choice=(m.text or "").strip()
- if choice=="⬅ MAIN MENU":
+ if choice=="⬅️ MAIN MENU":
   await state.clear(); await m.answer("Main Menu",reply_markup=keyboard(m.from_user.id in ADMINS)); return True
- routes={" MONEY":account," DEPOSIT":None," SUPPORT":support," PRICE & INFO":price_info," REFER & EARN":None," MY ORDER":orders,"Admin Panel":admin}
- if choice==" NEW ORDER":
+ routes={"💸 MONEY":account,"💰 DEPOSIT":None,"🎧 SUPPORT":support,"🔔 PRICE & INFO":price_info,"🧬 REFER & EARN":None,"📦 MY ORDER":orders,"Admin Panel":admin}
+ if choice=="🛒 NEW ORDER":
   await state.clear(); await services(m,state); return True
  if choice not in routes: return False
  if choice=="Admin Panel" and m.from_user.id not in ADMINS: return False
  await state.clear()
- if choice==" DEPOSIT": await deposit_start(m,state)
- elif choice==" REFER & EARN": await refer(m,m.bot)
+ if choice=="💰 DEPOSIT": await deposit_start(m,state)
+ elif choice=="🧬 REFER & EARN": await refer(m,m.bot)
  else: await routes[choice](m)
  return True
 def inline(rows):
@@ -175,7 +175,7 @@ async def services(m:Message,state:FSMContext):
   cats=(await s.scalars(select(Category).where(Category.active.is_(True),Category.kind!="topup").order_by(Category.id))).all()
  if not cats: return await m.answer("No service categories available yet.",reply_markup=keyboard(m.from_user.id in ADMINS))
  await state.set_state(Steps.order_category)
- await m.answer(" NEW ORDER\\nনিচের মেনু থেকে ক্যাটাগরি নির্বাচন করুন।",reply_markup=order_keyboard([[KeyboardButton(text=c.name)] for c in cats]+[[KeyboardButton(text="⬅ MAIN MENU")]],m.from_user.id in ADMINS))
+ await m.answer(" NEW ORDER\\nনিচের মেনু থেকে ক্যাটাগরি নির্বাচন করুন।",reply_markup=order_keyboard([[KeyboardButton(text=c.name)] for c in cats]+[[KeyboardButton(text="⬅️ MAIN MENU")]],m.from_user.id in ADMINS))
 async def order_category_text(m:Message,state:FSMContext):
  if await handle_order_menu(m,state): return
  name=(m.text or "").strip()
@@ -186,7 +186,7 @@ async def order_category_text(m:Message,state:FSMContext):
  if not items: return await m.answer("এই ক্যাটাগরিতে এখনো কোনো active service নেই।")
  await state.update_data(order_category_id=cat.id)
  await state.set_state(Steps.order_service)
- await m.answer(f" {cat.name}\\nনিচ থেকে সার্ভিস নির্বাচন করুন।",reply_markup=order_keyboard([[KeyboardButton(text=v.name)] for v in items]+[[KeyboardButton(text="⬅ BACK TO CATEGORIES")]],m.from_user.id in ADMINS))
+ await m.answer(f" {cat.name}\\nনিচ থেকে সার্ভিস নির্বাচন করুন।",reply_markup=order_keyboard([[KeyboardButton(text=v.name)] for v in items]+[[KeyboardButton(text="⬅️ BACK TO CATEGORIES")]],m.from_user.id in ADMINS))
 async def order_service_text(m:Message,state:FSMContext):
  if await handle_order_menu(m,state): return
  name=(m.text or "").strip()
