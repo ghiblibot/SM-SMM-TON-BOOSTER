@@ -121,14 +121,14 @@ async def orders(m:Message):
  await m.answer("\n".join(f"#{o.id} · {o.quantity} units · {o.total} · {o.status}" for o in rows) or "No orders yet.")
 async def deposit_start(m:Message,state:FSMContext):
  await state.set_state(Steps.deposit)
- await m.answer("💳 Add Balance\\n\\nআপনি কত টাকা deposit করতে চান, amount লিখুন।\\n\\n🔻 Minimum Deposit: 10.00 BDT\\n📝 Example: 100\\n\\n↩️ Cancel করতে /cancel লিখুন।")
+ await m.answer("💳 Add Balance\n\nআপনি কত টাকা deposit করতে চান, amount লিখুন।\n\n🔻 Minimum Deposit: 10.00 BDT\n📝 Example: 100\n\n↩️ Cancel করতে /cancel লিখুন।")
 async def deposit_amount(m:Message,state:FSMContext):
  try:
   raw=(m.text or "").strip()
   a=Decimal(raw)
   if not a.is_finite() or a<10 or a>1000000 or a.as_tuple().exponent < -2: raise InvalidOperation()
  except (InvalidOperation,ValueError):
-  return await m.answer("❌ সঠিক Amount লিখুন। Minimum Deposit: 10.00 BDT\\nExample: 100")
+  return await m.answer("❌ সঠিক Amount লিখুন। Minimum Deposit: 10.00 BDT\nExample: 100")
  async with Session() as s:
   row=Deposit(user_id=m.from_user.id,amount=a.quantize(Decimal("0.01")),method="gateway_pending",status="awaiting_gateway")
   s.add(row)
@@ -136,7 +136,7 @@ async def deposit_amount(m:Message,state:FSMContext):
   await s.refresh(row)
  await state.clear()
  amount_text=f"{a.quantize(Decimal('0.01')):.2f}"
- await m.answer("🧾 Payment Request Created\\n━━━━━━━━━━━━━━━━━━━━\\n🆔 Payment ID: \\n#" + str(row.id) + "\\n\\n💰 Amount: " + amount_text + " BDT\\n\\n⏳ Status: Awaiting payment gateway setup\\n\\nPAY NOW এখনো চালু হয়নি। অনুমোদিত payment gateway সংযুক্ত হলে এই Payment ID দিয়ে checkout চালু হবে। এখনো কোনো টাকা কাটা হয়নি এবং balance-এ কোনো টাকা যোগ হয়নি।",reply_markup=keyboard(m.from_user.id in ADMINS))
+ await m.answer("🧾 Payment Request Created\n━━━━━━━━━━━━━━━━━━━━\n🆔 Payment ID: \n#" + str(row.id) + "\n\n💰 Amount: " + amount_text + " BDT\n\n⏳ Status: Awaiting payment gateway setup\n\nPAY NOW এখনো চালু হয়নি। অনুমোদিত payment gateway সংযুক্ত হলে এই Payment ID দিয়ে checkout চালু হবে। এখনো কোনো টাকা কাটা হয়নি এবং balance-এ কোনো টাকা যোগ হয়নি।",reply_markup=keyboard(m.from_user.id in ADMINS))
 async def admin(m:Message):
  if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
  await m.answer("Admin Panel",reply_markup=inline([[("Add Category","adm:addcat"),("List Categories","adm:cats")],[("Add Service","adm:addsvc"),("List Services","adm:svcs")],[("Delete Category","adm:delcat")]]))
@@ -235,7 +235,7 @@ async def delete_service(m:Message):
  await m.answer("Service deleted.")
 async def support(m:Message):
  if SUPPORT:
-  await m.answer(f"🎧 Customer Support\\n━━━━━━━━━━━━━━━━━━━━\\nPayment, order বা account সংক্রান্ত সমস্যায় Support Team-এর সাথে যোগাযোগ করুন।\\n\\n👤 @{SUPPORT}",reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Open Support Chat",url=f"https://t.me/{SUPPORT}")]]))
+  await m.answer(f"🎧 Customer Support\n━━━━━━━━━━━━━━━━━━━━\nPayment, order বা account সংক্রান্ত সমস্যায় Support Team-এর সাথে যোগাযোগ করুন।\n\n👤 @{SUPPORT}",reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Open Support Chat",url=f"https://t.me/{SUPPORT}")]]))
  else:
   await m.answer("Support contact not configured.")
 async def refer(m:Message,bot:Bot):
