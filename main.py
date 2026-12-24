@@ -1,4 +1,4 @@
-import asyncio, logging, os, secrets, re, unicodedata
+import asyncio, logging, os, secrets, re, unicodedata, json, urllib.request, urllib.parse, urllib.error
 from decimal import Decimal, InvalidOperation
 from datetime import datetime
 from urllib.parse import urlparse
@@ -44,6 +44,8 @@ class Service(Base):
  min_quantity:Mapped[int]=mapped_column(Integer,default=100)
  max_quantity:Mapped[int]=mapped_column(Integer,default=100000)
  active:Mapped[bool]=mapped_column(Boolean,default=True)
+ provider_service_id:Mapped[str|None]=mapped_column(String(80),nullable=True,index=True)
+ provider_server_id:Mapped[int|None]=mapped_column(ForeignKey("provider_servers.id"),nullable=True)
 class Order(Base):
  __tablename__="orders"
  id:Mapped[int]=mapped_column(Integer,primary_key=True,autoincrement=True)
@@ -52,6 +54,7 @@ class Order(Base):
  quantity:Mapped[int]=mapped_column(Integer)
  total:Mapped[Decimal]=mapped_column(Numeric(14,2))
  target:Mapped[str]=mapped_column(Text)
+ provider_order_id:Mapped[str|None]=mapped_column(String(80),nullable=True)
  status:Mapped[str]=mapped_column(String(32),default="pending")
  created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now())
 class Deposit(Base):
@@ -100,9 +103,60 @@ class TelegramAccount(Base):
  phone_number:Mapped[str]=mapped_column(String(24),unique=True)
  created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now())
 class Steps(StatesGroup):
- qty=State(); target=State(); deposit=State(); category=State(); service=State(); deletecat=State(); min_deposit=State(); payment_method=State(); payment_number=State(); service_name=State(); service_price=State(); edit_service_name=State(); edit_service_price=State(); order_category=State(); order_service=State(); add_server=State()
+ qty=State(); target=State(); deposit=State(); category=State(); service=State(); deletecat=State(); min_deposit=State(); payment_method=State(); payment_number=State(); service_name=State(); service_price=State(); edit_service_name=State(); edit_service_price=State(); order_category=State(); order_service=State(); add_server=State(); provider_url=State(); provider_key=State(); provider_markup=State()
 engine=None
 Session=None
+async def provider_request(api_url, api_key, params):
+ def call():
+  body=urllib.parse.urlencode({"key":api_key,**params}).encode()
+  req=urllib.request.Request(api_url,data=body,headers={"Content-Type":"application/x-www-form-urlencoded"},method="POST")
+  with urllib.request.urlopen(req,timeout=25) as r: raw=r.read().decode("utf-8","replace")
+  try: return json.loads(raw)
+  except Exception: raise RuntimeError("Provider invalid JSON")
+ try: return await asyncio.to_thread(call)
+ except urllib.error.HTTPError as e: raise RuntimeError("Provider HTTP "+str(e.code)+": "+e.read().decode("utf-8","replace")[:200])
+async def sync_smmrx_catalog():
+ async with Session() as s: server=await s.scalar(select(ProviderServer).where(ProviderServer.name=="SMMRX",ProviderServer.active.is_(True)))
+ if not server or not server.api_url or not server.api_key: raise RuntimeError("আগে Admin Panel থেকে SMMRX API configure করুন।")
+ data=await provider_request(server.api_url,server.api_key,{"action":"services"})
+ if not isinstance(data,list): raise RuntimeError(str(data.get("error","Invalid service list")) if isinstance(data,dict) else "Invalid service list")
+ rows=[]
+ for x in data:
+  try:
+   pid=str(x["service"]); name=str(x["name"]).strip()[:160]; cat=str(x.get("category") or "Other Services").strip()[:120]
+   rate=Decimal(str(x["rate"])); mn=int(x.get("min",1)); mx=int(x.get("max",10000000))
+   if pid and name and rate.is_finite() and rate>=0 and mn>0 and mx>=mn: rows.append((pid,name,cat,rate,mn,mx))
+  except Exception: pass
+ if not rows: raise RuntimeError("Valid service পাওয়া যায়নি; আগের catalog রাখা হয়েছে।")
+ async with Session() as s:
+  catmap={}
+  for pid,name,cat,rate,mn,mx in rows:
+   if cat not in catmap:
+    cr=await s.scalar(select(Category).where(Category.name==cat))
+    if cr is None: cr=Category(name=cat,kind="smm",active=True); s.add(cr); await s.flush()
+    cr.active=True; cr.kind="smm"; catmap[cat]=cr
+  incoming={x[0] for x in rows}
+  old=(await s.scalars(select(Service).where(Service.provider_server_id==server.id))).all()
+  for v in old:
+   if v.provider_service_id not in incoming: v.active=False
+  setting=await s.get(SystemSetting,"provider_markup")
+  markup=Decimal(setting.value) if setting and setting.value else Decimal("2")
+  for pid,name,cat,rate,mn,mx in rows:
+   v=await s.scalar(select(Service).where(Service.provider_server_id==server.id,Service.provider_service_id==pid))
+   price=(rate+markup).quantize(Decimal("0.0001"))
+   if v is None:
+    v=Service(category_id=catmap[cat].id,name=name,price_per_1000=price,pricing_type="per_1000",min_quantity=mn,max_quantity=mx,active=True,provider_service_id=pid,provider_server_id=server.id); s.add(v)
+   else:
+    v.category_id=catmap[cat].id; v.name=name; v.price_per_1000=price; v.min_quantity=mn; v.max_quantity=mx; v.active=True
+  keep={v.id for v in catmap.values()}
+  cats=(await s.scalars(select(Category).where(Category.kind!="topup"))).all()
+  for cat in cats:
+   if cat.id not in keep and cat.name!="CPM":
+    cat.active=False
+    for v in (await s.scalars(select(Service).where(Service.category_id==cat.id))).all():
+     if v.provider_server_id!=server.id: v.active=False
+  await s.commit()
+ return len(rows),len(catmap)
 def clean_emoji(value):
  return str(value).replace("\\n", "\n")
 def clean_markup(markup):
@@ -386,7 +440,7 @@ async def deposit_amount(m:Message,state:FSMContext):
  await m.answer(f" <b>DEPOSIT SUMMARY</b>\n━━━━━━━━━━━━━━━━━━━━\n Telegram ID: <code>{m.from_user.id}</code>\n Current Balance: <b>{current_balance:.2f} BDT</b>\n Deposit Amount: <b>{amount_text} BDT</b>\n Payment ID: <code>#{row.id}</code>\n Status: <b>Pending Payment</b>\n━━━━━━━━━━━━━━━━━━━━\n নিচের <b>PAY NOW</b> বাটনে চাপ দিয়ে Admin Panel থেকে চালু রাখা যেকোনো Payment Method নির্বাচন করুন। টাকা পাঠিয়ে Sender Number ও TrxID জমা দিন। Admin যাচাই করে Approve করলে Balance যোগ হবে।",parse_mode="HTML",reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=" PAY NOW",url=checkout_url,style="success")]]) if checkout_url else keyboard(m.from_user.id in ADMINS))
 async def admin(m:Message):
  if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
- await m.answer(" <b>SM SMM BOOSTER — Admin Panel</b>",parse_mode="HTML",reply_markup=inline([[(" Pending Deposits","adm:deposits"),(" Pending Orders","adm:orders")],[(" Add Category","adm:addcat"),(" Categories","adm:cats")],[(" Add Service","adm:addsvc"),(" Services","adm:svcs")],[(" Add Server","adm:addserver"),(" Servers","adm:servers")],[(" Delete Category","adm:delcat")],[(" Edit Deposit Settings","adm:editdeposit")]]))
+ await m.answer(" <b>SM SMM BOOSTER — Admin Panel</b>",parse_mode="HTML",reply_markup=inline([[(" Pending Deposits","adm:deposits"),(" Pending Orders","adm:orders")],[(" SMMRX API Setup","adm:provider"),(" Sync Catalog","adm:sync")],[(" Markup +2/1K","adm:markup"),(" Provider Status","adm:servers")],[(" Edit Deposit Settings","adm:editdeposit")]]))
 async def deposit_review(c:CallbackQuery):
  if c.from_user.id not in ADMINS: return await c.answer("Unauthorized",show_alert=True)
  action,raw=c.data.split(":",1); dep_id=int(raw)
@@ -447,7 +501,15 @@ async def admin_action(c:CallbackQuery,state:FSMContext):
    sender=ck.sender_phone if ck and ck.sender_phone else "not provided"
    payment_type=ck.payment_type.replace("_"," ").title() if ck and ck.payment_type else "not provided"
    await c.message.answer(f" Pending Deposit #{d.id}\nUser: {d.user_id}\nAmount: {d.amount} BDT\nMethod: {d.method} · {payment_type}\nSender: {sender}\nTrxID: {trx}",reply_markup=inline([[(' Approve',f'dapprove:{d.id}'),(' Reject',f'dreject:{d.id}')]]))
- elif a=="addserver": await state.set_state(Steps.add_server); await c.message.answer("নতুন SMM Provider Server-এর নাম লিখুন। উদাহরণ: Provider One\n\nএখন API URL/API Key না থাকলেও শুধু নাম দিয়ে Server Profile তৈরি করতে পারবেন।")
+ elif a=="provider":
+  async with Session() as s: x=await s.scalar(select(ProviderServer).where(ProviderServer.name=="SMMRX"))
+  await state.set_state(Steps.provider_url); await c.message.answer("SMMRX API URL দিন (HTTPS)।\nবর্তমান: "+(x.api_url if x and x.api_url else "Not set"))
+ elif a=="sync":
+  try:
+   count,cats=await sync_smmrx_catalog(); await c.message.answer(f"Catalog Sync complete. Services: {count}, Categories: {cats}. Rate: Provider rate + configured markup per 1K.")
+  except Exception as e: await c.message.answer("Sync failed: "+str(e))
+ elif a=="markup": await state.set_state(Steps.provider_markup); await c.message.answer("প্রতি 1K-তে অতিরিক্ত BDT লিখুন। Default 2")
+ elif a=="addserver": await state.set_state(Steps.add_server); await c.message.answer("নতুন Server name লিখুন।")
  elif a=="servers":
   async with Session() as s: xs=(await s.scalars(select(ProviderServer).order_by(ProviderServer.id))).all()
   if not xs: await c.message.answer("এখনো কোনো Provider Server যোগ করা হয়নি। Admin Panel থেকে Add Server চাপুন।")
@@ -522,6 +584,38 @@ async def admin_action(c:CallbackQuery,state:FSMContext):
   await state.set_state(Steps.payment_method)
   await c.message.answer("নতুন payment method-এর নাম লিখুন। উদাহরণ: Rocket")
  await c.answer()
+async def provider_url_input(m:Message,state:FSMContext):
+ if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
+ url=(m.text or "").strip().rstrip("/"); u=urlparse(url)
+ if u.scheme!="https" or not u.netloc: return await m.answer("Valid HTTPS API URL দিন।")
+ await state.update_data(provider_api_url=url); await state.set_state(Steps.provider_key)
+ await m.answer("নতুন SMMRX API Key পাঠান।")
+async def provider_key_input(m:Message,state:FSMContext):
+ if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
+ key=(m.text or "").strip(); data=await state.get_data(); url=data.get("provider_api_url")
+ if not key: return await m.answer("API Key খালি হতে পারবে না।")
+ try:
+  result=await provider_request(url,key,{"action":"balance"})
+  if not isinstance(result,dict) or "balance" not in result: return await m.answer("API test failed: "+str(result)[:200])
+ except Exception as e: return await m.answer("API test failed: "+str(e)[:200])
+ async with Session() as s:
+  x=await s.scalar(select(ProviderServer).where(ProviderServer.name=="SMMRX"))
+  if x is None: x=ProviderServer(name="SMMRX",api_url=url,api_key=key,active=True); s.add(x)
+  else: x.api_url=url; x.api_key=key; x.active=True
+  await s.commit()
+ await state.clear(); await m.answer("SMMRX API connected and verified. Now press Sync Catalog.")
+async def provider_markup_input(m:Message,state:FSMContext):
+ if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
+ try:
+  val=Decimal((m.text or "").strip())
+  if not val.is_finite() or val<0 or val>100000: raise ValueError()
+ except Exception: return await m.answer("সঠিক markup লিখুন, যেমন 2")
+ async with Session() as s:
+  x=await s.get(SystemSetting,"provider_markup")
+  if x is None: s.add(SystemSetting(key="provider_markup",value=str(val)))
+  else: x.value=str(val)
+  await s.commit()
+ await state.clear(); await m.answer(f"Markup set: {val} BDT per 1K. পরের Sync-এ প্রযোজ্য হবে।")
 async def add_provider_server(m:Message,state:FSMContext):
  if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
  name=(m.text or "").strip()
@@ -771,6 +865,9 @@ async def main():
   await c.execute(text("ALTER TABLE services ADD COLUMN IF NOT EXISTS pricing_type VARCHAR(20) NOT NULL DEFAULT 'per_1000'"))
   await c.execute(text("ALTER TABLE deposit_checkouts ADD COLUMN IF NOT EXISTS payment_type VARCHAR(20)"))
   await c.execute(text("ALTER TABLE payment_configs ADD COLUMN IF NOT EXISTS display_name VARCHAR(40) NOT NULL DEFAULT ''"))
+  await c.execute(text("ALTER TABLE services ADD COLUMN IF NOT EXISTS provider_service_id VARCHAR(80)"))
+  await c.execute(text("ALTER TABLE services ADD COLUMN IF NOT EXISTS provider_server_id INTEGER REFERENCES provider_servers(id)"))
+  await c.execute(text("ALTER TABLE orders ADD COLUMN IF NOT EXISTS provider_order_id VARCHAR(80)"))
  async with Session() as s:
   # Keep platform categories; imported provider services will be sorted into matching categories.
   new_category_names=["🐽 NEW Service Fast","💎 Facebook Service","✈️ Telegram Service","🪪 Instagram Service","🔥 TikTok Service"]
@@ -815,7 +912,7 @@ async def main():
  dp.callback_query.register(category,F.data.startswith("cat:") | F.data.startswith("group:")); dp.callback_query.register(choose_service,F.data.startswith("svc:"))
  dp.callback_query.register(admin_action,F.data.startswith("adm:")); dp.callback_query.register(select_service_category,F.data.startswith("svcaddcat:")); dp.callback_query.register(deposit_review,F.data.startswith("dapprove:") | F.data.startswith("dreject:")); dp.callback_query.register(order_confirm,F.data=="order:confirm"); dp.callback_query.register(order_cancel,F.data=="order:cancel"); dp.callback_query.register(order_status_action,F.data.startswith("orderstatus:"))
  dp.message.register(quantity,Steps.qty); dp.message.register(target,Steps.target); dp.message.register(deposit_amount,Steps.deposit)
- dp.message.register(add_category,Steps.category); dp.message.register(add_provider_server,Steps.add_server); dp.message.register(service_name,Steps.service_name); dp.message.register(service_price,Steps.service_price); dp.message.register(edit_service_name,Steps.edit_service_name); dp.message.register(edit_service_price,Steps.edit_service_price); dp.message.register(add_service,Steps.service); dp.message.register(delete_category,Steps.deletecat); dp.message.register(set_min_deposit,Steps.min_deposit); dp.message.register(add_payment_method,Steps.payment_method); dp.message.register(set_payment_number,Steps.payment_number)
+ dp.message.register(add_category,Steps.category); dp.message.register(add_provider_server,Steps.add_server); dp.message.register(provider_url_input,Steps.provider_url); dp.message.register(provider_key_input,Steps.provider_key); dp.message.register(provider_markup_input,Steps.provider_markup); dp.message.register(service_name,Steps.service_name); dp.message.register(service_price,Steps.service_price); dp.message.register(edit_service_name,Steps.edit_service_name); dp.message.register(edit_service_price,Steps.edit_service_price); dp.message.register(add_service,Steps.service); dp.message.register(delete_category,Steps.deletecat); dp.message.register(set_min_deposit,Steps.min_deposit); dp.message.register(add_payment_method,Steps.payment_method); dp.message.register(set_payment_number,Steps.payment_number)
  import uvicorn
  from webapp import app as website_app
  config=uvicorn.Config(website_app,host="0.0.0.0",port=int(os.getenv("PORT","10000")),log_level="info")
