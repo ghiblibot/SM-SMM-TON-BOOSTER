@@ -79,8 +79,8 @@ function renderDetails(x){selected=x;document.body.classList.remove('gateway-bka
  $('methodTitle').textContent=x.name+' Payment';
  $('number').textContent=x.number;
  $('paymentTypes').classList.toggle('hidden',!ng);
- $('bkashRule').classList.toggle('hidden',ng);
- if(!bk && !ng){$('bkashRule').textContent=x.name+'-এ শুধুমাত্র Send Money করবেন।';$('bkashRule').classList.remove('hidden')}
+ $('bkashRule').classList.toggle('hidden',ng || x.method==='usdt');
+ if(!bk && !ng && x.method!=='usdt'){$('bkashRule').textContent=x.name+'-এ শুধুমাত্র Send Money করবেন।';$('bkashRule').classList.remove('hidden')}
 }
 $('backMethods').onclick=()=>{location.href=location.pathname};
 $('copyBtn').onclick=async()=>{if(!selected)return;try{await navigator.clipboard.writeText(selected.number);$('copyBtn').textContent='Copied successfully!'}catch(e){const t=document.createElement('textarea');t.value=selected.number;document.body.append(t);t.select();document.execCommand('copy');t.remove();$('copyBtn').textContent='Copied successfully!'}setTimeout(()=>$('copyBtn').textContent='Copy Payment Number',1800)};
