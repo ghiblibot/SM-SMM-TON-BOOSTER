@@ -302,7 +302,9 @@ async def admin_action(c:CallbackQuery,state:FSMContext):
   for d in xs:
    async with Session() as s: ck=await s.scalar(select(DepositCheckout).where(DepositCheckout.deposit_id==d.id))
    trx=ck.trx_id if ck else "not provided"
-   await c.message.answer(f"💳 Pending Deposit #{d.id}\nUser: {d.user_id}\nAmount: {d.amount} BDT\nMethod: {d.method}\nTrxID: {trx}",reply_markup=inline([[('✅ Approve',f'dapprove:{d.id}'),('❌ Reject',f'dreject:{d.id}')]]))
+   sender=ck.sender_phone if ck and ck.sender_phone else "not provided"
+   payment_type=ck.payment_type.replace("_"," ").title() if ck and ck.payment_type else "not provided"
+   await c.message.answer(f"💳 Pending Deposit #{d.id}\nUser: {d.user_id}\nAmount: {d.amount} BDT\nMethod: {d.method} · {payment_type}\nSender: {sender}\nTrxID: {trx}",reply_markup=inline([[('✅ Approve',f'dapprove:{d.id}'),('❌ Reject',f'dreject:{d.id}')]]))
  elif a=="addcat": await state.set_state(Steps.category); await c.message.answer("Send category name.")
  elif a=="addsvc":
   async with Session() as s: cats=(await s.scalars(select(Category).order_by(Category.id))).all()
