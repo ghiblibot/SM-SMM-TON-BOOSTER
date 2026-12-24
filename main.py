@@ -71,6 +71,14 @@ class PaymentConfig(Base):
  number:Mapped[str]=mapped_column(String(40),default="")
  account_name:Mapped[str]=mapped_column(String(120),default="")
  active:Mapped[bool]=mapped_column(Boolean,default=False)
+class ProviderServer(Base):
+ __tablename__="provider_servers"
+ id:Mapped[int]=mapped_column(Integer,primary_key=True,autoincrement=True)
+ name:Mapped[str]=mapped_column(String(100),unique=True)
+ api_url:Mapped[str|None]=mapped_column(Text,nullable=True)
+ api_key:Mapped[str|None]=mapped_column(Text,nullable=True)
+ active:Mapped[bool]=mapped_column(Boolean,default=False)
+ created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now())
 class DepositCheckout(Base):
  __tablename__="deposit_checkouts"
  id:Mapped[int]=mapped_column(Integer,primary_key=True,autoincrement=True)
@@ -92,7 +100,7 @@ class TelegramAccount(Base):
  phone_number:Mapped[str]=mapped_column(String(24),unique=True)
  created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now())
 class Steps(StatesGroup):
- qty=State(); target=State(); deposit=State(); category=State(); service=State(); deletecat=State(); min_deposit=State(); payment_method=State(); payment_number=State(); service_name=State(); service_price=State(); edit_service_name=State(); edit_service_price=State(); order_category=State(); order_service=State()
+ qty=State(); target=State(); deposit=State(); category=State(); service=State(); deletecat=State(); min_deposit=State(); payment_method=State(); payment_number=State(); service_name=State(); service_price=State(); edit_service_name=State(); edit_service_price=State(); order_category=State(); order_service=State(); add_server=State()
 engine=None
 Session=None
 def clean_emoji(value):
@@ -378,7 +386,7 @@ async def deposit_amount(m:Message,state:FSMContext):
  await m.answer(f" <b>DEPOSIT SUMMARY</b>\n━━━━━━━━━━━━━━━━━━━━\n Telegram ID: <code>{m.from_user.id}</code>\n Current Balance: <b>{current_balance:.2f} BDT</b>\n Deposit Amount: <b>{amount_text} BDT</b>\n Payment ID: <code>#{row.id}</code>\n Status: <b>Pending Payment</b>\n━━━━━━━━━━━━━━━━━━━━\n নিচের <b>PAY NOW</b> বাটনে চাপ দিয়ে Admin Panel থেকে চালু রাখা যেকোনো Payment Method নির্বাচন করুন। টাকা পাঠিয়ে Sender Number ও TrxID জমা দিন। Admin যাচাই করে Approve করলে Balance যোগ হবে।",parse_mode="HTML",reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=" PAY NOW",url=checkout_url,style="success")]]) if checkout_url else keyboard(m.from_user.id in ADMINS))
 async def admin(m:Message):
  if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
- await m.answer(" <b>SM SMM BOOSTER — Admin Panel</b>",parse_mode="HTML",reply_markup=inline([[(" Pending Deposits","adm:deposits"),(" Pending Orders","adm:orders")],[(" Add Category","adm:addcat"),(" Categories","adm:cats")],[(" Add Service","adm:addsvc"),(" Services","adm:svcs")],[(" Delete Category","adm:delcat")],[(" Edit Deposit Settings","adm:editdeposit")]]))
+ await m.answer(" <b>SM SMM BOOSTER — Admin Panel</b>",parse_mode="HTML",reply_markup=inline([[(" Pending Deposits","adm:deposits"),(" Pending Orders","adm:orders")],[(" Add Category","adm:addcat"),(" Categories","adm:cats")],[(" Add Service","adm:addsvc"),(" Services","adm:svcs")],[(" Add Server","adm:addserver"),(" Servers","adm:servers")],[(" Delete Category","adm:delcat")],[(" Edit Deposit Settings","adm:editdeposit")]]))
 async def deposit_review(c:CallbackQuery):
  if c.from_user.id not in ADMINS: return await c.answer("Unauthorized",show_alert=True)
  action,raw=c.data.split(":",1); dep_id=int(raw)
@@ -439,6 +447,13 @@ async def admin_action(c:CallbackQuery,state:FSMContext):
    sender=ck.sender_phone if ck and ck.sender_phone else "not provided"
    payment_type=ck.payment_type.replace("_"," ").title() if ck and ck.payment_type else "not provided"
    await c.message.answer(f" Pending Deposit #{d.id}\nUser: {d.user_id}\nAmount: {d.amount} BDT\nMethod: {d.method} · {payment_type}\nSender: {sender}\nTrxID: {trx}",reply_markup=inline([[(' Approve',f'dapprove:{d.id}'),(' Reject',f'dreject:{d.id}')]]))
+ elif a=="addserver": await state.set_state(Steps.add_server); await c.message.answer("নতুন SMM Provider Server-এর নাম লিখুন। উদাহরণ: Provider One\n\nএখন API URL/API Key না থাকলেও শুধু নাম দিয়ে Server Profile তৈরি করতে পারবেন।")
+ elif a=="servers":
+  async with Session() as s: xs=(await s.scalars(select(ProviderServer).order_by(ProviderServer.id))).all()
+  if not xs: await c.message.answer("এখনো কোনো Provider Server যোগ করা হয়নি। Admin Panel থেকে Add Server চাপুন।")
+  for x in xs:
+   configured=bool(x.api_url and x.api_key)
+   await c.message.answer(f"Server #{x.id}\nName: {x.name}\nAPI: {'Configured' if configured else 'Not configured yet'}\nStatus: {'ON' if x.active else 'OFF'}")
  elif a=="addcat": await state.set_state(Steps.category); await c.message.answer("Send category name.")
  elif a=="addsvc":
   async with Session() as s: cats=(await s.scalars(select(Category).order_by(Category.id))).all()
@@ -507,6 +522,17 @@ async def admin_action(c:CallbackQuery,state:FSMContext):
   await state.set_state(Steps.payment_method)
   await c.message.answer("নতুন payment method-এর নাম লিখুন। উদাহরণ: Rocket")
  await c.answer()
+async def add_provider_server(m:Message,state:FSMContext):
+ if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
+ name=(m.text or "").strip()
+ if not name or len(name)>100: return await m.answer("Server name 1–100 characters-এর মধ্যে লিখুন।")
+ async with Session() as s:
+  if await s.scalar(select(ProviderServer).where(func.lower(ProviderServer.name)==name.lower())):
+   return await m.answer("এই Server name আগে থেকেই আছে। অন্য নাম দিন।")
+  row=ProviderServer(name=name,api_url=None,api_key=None,active=False)
+  s.add(row); await s.commit(); await s.refresh(row)
+ await state.clear()
+ await m.answer(f"Server Profile তৈরি হয়েছে।\nServer ID: {row.id}\nName: {row.name}\nAPI: এখনো Configure করা হয়নি।\nStatus: OFF\n\nAPI URL ও API Key যোগ না করা পর্যন্ত এই Server-এ অর্ডার পাঠানো হবে না।")
 async def set_min_deposit(m:Message,state:FSMContext):
  if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
  try:
@@ -797,7 +823,7 @@ async def main():
  dp.callback_query.register(category,F.data.startswith("cat:") | F.data.startswith("group:")); dp.callback_query.register(choose_service,F.data.startswith("svc:"))
  dp.callback_query.register(admin_action,F.data.startswith("adm:")); dp.callback_query.register(select_service_category,F.data.startswith("svcaddcat:")); dp.callback_query.register(deposit_review,F.data.startswith("dapprove:") | F.data.startswith("dreject:")); dp.callback_query.register(order_confirm,F.data=="order:confirm"); dp.callback_query.register(order_cancel,F.data=="order:cancel"); dp.callback_query.register(order_status_action,F.data.startswith("orderstatus:"))
  dp.message.register(quantity,Steps.qty); dp.message.register(target,Steps.target); dp.message.register(deposit_amount,Steps.deposit)
- dp.message.register(add_category,Steps.category); dp.message.register(service_name,Steps.service_name); dp.message.register(service_price,Steps.service_price); dp.message.register(edit_service_name,Steps.edit_service_name); dp.message.register(edit_service_price,Steps.edit_service_price); dp.message.register(add_service,Steps.service); dp.message.register(delete_category,Steps.deletecat); dp.message.register(set_min_deposit,Steps.min_deposit); dp.message.register(add_payment_method,Steps.payment_method); dp.message.register(set_payment_number,Steps.payment_number)
+ dp.message.register(add_category,Steps.category); dp.message.register(add_provider_server,Steps.add_server); dp.message.register(service_name,Steps.service_name); dp.message.register(service_price,Steps.service_price); dp.message.register(edit_service_name,Steps.edit_service_name); dp.message.register(edit_service_price,Steps.edit_service_price); dp.message.register(add_service,Steps.service); dp.message.register(delete_category,Steps.deletecat); dp.message.register(set_min_deposit,Steps.min_deposit); dp.message.register(add_payment_method,Steps.payment_method); dp.message.register(set_payment_number,Steps.payment_number)
  import uvicorn
  from webapp import app as website_app
  config=uvicorn.Config(website_app,host="0.0.0.0",port=int(os.getenv("PORT","10000")),log_level="info")
