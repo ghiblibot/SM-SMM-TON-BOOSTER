@@ -234,9 +234,9 @@ async def deposit_amount(m:Message,state:FSMContext):
  try:
   raw=(m.text or "").strip()
   a=Decimal(raw)
-  if not a.is_finite() or a<minimum or a>1000000 or a.as_tuple().exponent < -2: raise InvalidOperation()
+  if not a.is_finite() or a<minimum or a>25000 or a.as_tuple().exponent < -2: raise InvalidOperation()
  except (InvalidOperation,ValueError):
-  return await m.answer(f"❌ সঠিক Amount লিখুন। Minimum Deposit: {minimum:.2f} BDT\\nExample: 100")
+  return await m.answer(f"❌ সঠিক Amount লিখুন।\\n🔻 Minimum: {minimum:.2f} BDT\\n🔺 Maximum: 25000.00 BDT\\nExample: 100")
  async with Session() as s:
   row=Deposit(user_id=m.from_user.id,amount=a.quantize(Decimal("0.01")),method="manual",status="pending_payment")
   s.add(row)
@@ -573,7 +573,7 @@ async def main():
  dp.callback_query.register(category,F.data.startswith("cat:") | F.data.startswith("group:")); dp.callback_query.register(choose_service,F.data.startswith("svc:"))
  dp.callback_query.register(admin_action,F.data.startswith("adm:")); dp.callback_query.register(deposit_review,F.data.startswith("dapprove:") | F.data.startswith("dreject:")); dp.callback_query.register(order_confirm,F.data=="order:confirm"); dp.callback_query.register(order_cancel,F.data=="order:cancel"); dp.callback_query.register(order_status_action,F.data.startswith("orderstatus:"))
  dp.message.register(quantity,Steps.qty); dp.message.register(target,Steps.target); dp.message.register(deposit_amount,Steps.deposit)
- dp.message.register(add_category,Steps.category); dp.message.register(add_service,Steps.service); dp.message.register(delete_category,Steps.deletecat); dp.message.register(set_min_deposit,Steps.min_deposit)
+ dp.message.register(add_category,Steps.category); dp.message.register(add_service,Steps.service); dp.message.register(delete_category,Steps.deletecat); dp.message.register(set_min_deposit,Steps.min_deposit); dp.message.register(add_payment_method,Steps.payment_method); dp.message.register(set_payment_number,Steps.payment_number)
  import uvicorn
  from webapp import app as website_app
  config=uvicorn.Config(website_app,host="0.0.0.0",port=int(os.getenv("PORT","10000")),log_level="info")
