@@ -4,13 +4,13 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>SM SMM BOOSTER • Secure Checkout</title>
 <style>
-*{box-sizing:border-box}body{margin:0;min-height:100vh;background:#0b1020;color:#eef3ff;font:15px system-ui,-apple-system,sans-serif;padding:18px}
-.wrap{max-width:520px;margin:18px auto;background:#151d33;border:1px solid #293550;border-radius:20px;padding:22px;box-shadow:0 18px 55px #0005}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(circle at 12% 8%,#6d28d933,transparent 28%),radial-gradient(circle at 92% 20%,#ec489933,transparent 30%),radial-gradient(circle at 50% 100%,#06b6d433,transparent 34%),#080d1d;color:#eef3ff;font:15px system-ui,-apple-system,sans-serif;padding:18px;overflow-x:hidden;animation:bgGlow 12s ease-in-out infinite alternate}body:before,body:after{content:"";position:fixed;width:230px;height:230px;border-radius:50%;filter:blur(55px);opacity:.22;z-index:-1;pointer-events:none;animation:float 11s ease-in-out infinite alternate}body:before{background:#ec4899;top:10%;left:-90px}body:after{background:#22d3ee;right:-100px;bottom:8%;animation-delay:-5s}@keyframes bgGlow{to{background-position:30px 20px, -20px 30px,20px -20px}}@keyframes float{to{transform:translate(45px,-35px) scale(1.2)}}@keyframes rise{from{opacity:0;transform:translateY(18px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}@keyframes shimmer{to{background-position:200% center}}@keyframes pulse{50%{box-shadow:0 0 0 7px #a78bfa18,0 18px 45px #0005}}
+.wrap{position:relative;max-width:520px;margin:18px auto;background:linear-gradient(145deg,#1b2440ee,#111a31f5);border:1px solid #ffffff20;border-radius:24px;padding:22px;box-shadow:0 22px 70px #0008;backdrop-filter:blur(18px);animation:rise .7s cubic-bezier(.2,.8,.2,1) both}
 .brand{font-size:20px;font-weight:850;letter-spacing:.2px}.muted{color:#9eabc5}.amount{font-size:30px;font-weight:850;color:#5eead4;margin:7px 0 15px}
 .summary{background:#0e172b;border:1px solid #34425f;border-radius:13px;padding:13px;margin:14px 0}
 .methods{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0}
-.method{min-height:105px;border:2px solid #40506f;border-radius:15px;background:#202c46;color:white;padding:13px;text-align:center;cursor:pointer}
-.method.active{border-color:#5eead4;background:#243b4b}.logo{display:flex;align-items:center;justify-content:center;height:42px;margin-bottom:5px}.logo img{max-width:132px;max-height:42px;object-fit:contain}
+.method{min-height:112px;border:1px solid #ffffff24;border-radius:17px;background:linear-gradient(145deg,#263655,#17243c);color:white;padding:13px;text-align:center;cursor:pointer;transition:transform .25s,border-color .25s,box-shadow .25s;animation:rise .5s both}.method:hover{transform:translateY(-5px);border-color:#c4b5fd;box-shadow:0 12px 28px #0005}
+.method.active{border-color:#a78bfa;background:linear-gradient(145deg,#493b78,#243b60);box-shadow:0 0 0 2px #a78bfa33,0 12px 30px #0005;animation:pulse 2s infinite}.logo{display:flex;align-items:center;justify-content:center;height:42px;margin-bottom:5px}.logo img{max-width:132px;max-height:48px;object-fit:contain;filter:drop-shadow(0 5px 10px #0004);transition:transform .25s}.method:hover .logo img{transform:scale(1.08)}
 .bkash-logo{color:#e2136e}.nagad-logo{color:#f58220}.upay-logo{color:#7b4bb7;font-size:22px;font-weight:900;letter-spacing:1px}.method small{display:block;color:#c3cee2;font-size:12px}
 .panel{background:#0e172b;border:1px solid #34425f;border-radius:14px;padding:15px;margin-top:14px}
 .warning{background:#392b19;border:1px solid #8b6428;color:#ffe4ad;padding:12px;border-radius:11px;line-height:1.55;margin:12px 0}
@@ -18,7 +18,7 @@
 .number-row{display:flex;gap:8px;align-items:center;margin:8px 0 14px}.number{font-size:21px;font-weight:850;letter-spacing:.5px;word-break:break-word}
 .copy{border:1px solid #5eead4;background:#123b3b;color:#bafff4;border-radius:9px;padding:10px 12px;font-weight:750;white-space:nowrap}
 .field{width:100%;padding:14px;margin:7px 0 12px;border:1px solid #40506f;border-radius:10px;background:#0b1020;color:#fff;font:inherit}
-.btn{width:100%;padding:14px;border:0;border-radius:11px;background:#5eead4;color:#06221f;font-weight:850;font-size:15px;margin-top:8px;cursor:pointer}
+.btn{width:100%;padding:14px;border:0;border-radius:12px;background:linear-gradient(100deg,#5eead4,#a78bfa,#f0abfc,#5eead4);background-size:220% auto;color:#10152a;font-weight:850;font-size:15px;margin-top:8px;cursor:pointer;box-shadow:0 9px 24px #8b5cf633;transition:transform .2s;animation:shimmer 5s linear infinite}.btn:active{transform:scale(.98)}
 .btn:disabled{opacity:.55;cursor:not-allowed}.hidden{display:none}#msg{margin-top:13px;line-height:1.6;overflow-wrap:anywhere}
 @media(max-width:380px){.wrap{padding:16px}.methods{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.method{padding:10px}.number{font-size:18px}}
 </style></head>
@@ -58,8 +58,7 @@ async function init(){try{
  if(!data.methods.length){$('methods').textContent='এই মুহূর্তে কোনো পেমেন্ট মাধ্যম চালু নেই। Admin-এর সাথে যোগাযোগ করুন।';return}
  for(const x of data.methods){const b=document.createElement('button');b.type='button';b.className='method';
  const logo=document.createElement('span');logo.className='logo';
- if(x.method==='bkash'||x.method==='nagad'){const img=document.createElement('img');img.src=x.method==='bkash'?'https://raw.githubusercontent.com/mdmubarokhosin/Bd-MFS-Logo/refs/heads/main/logos/png/bkash.png':'https://raw.githubusercontent.com/mdmubarokhosin/Bd-MFS-Logo/refs/heads/main/logos/png/nagad.png';img.alt=x.name+' Logo';logo.append(img)}
- else {logo.classList.add('upay-logo');logo.textContent=x.name}
+ const logoFiles={bkash:'bkash.png',nagad:'nagad.png',rocket:'rocket.png',upay:'upay.png'};if(logoFiles[x.method]){const img=document.createElement('img');img.src='https://raw.githubusercontent.com/mdmubarokhosin/Bd-MFS-Logo/refs/heads/main/logos/png/'+logoFiles[x.method];img.alt=x.name+' official payment logo';img.loading='lazy';img.onerror=()=>{logo.textContent=x.name;logo.classList.add('upay-logo')};logo.append(img)}else{logo.classList.add('upay-logo');logo.textContent=x.name}
  const hint=document.createElement('small');hint.textContent=x.name;
  b.append(logo,hint);b.onclick=()=>choose(x,b);$('methods').append(b)}
  }catch(e){$('loading').textContent=e.message}}
