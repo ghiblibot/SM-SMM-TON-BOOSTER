@@ -4,15 +4,15 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>SM SMM BOOSTER | Secure Deposit Checkout</title>
 <style>
-*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(circle at 12% 8%,#c4b5fd88,transparent 30%),radial-gradient(circle at 92% 20%,#fbcfe888,transparent 32%),radial-gradient(circle at 50% 100%,#a5f3fc99,transparent 38%),linear-gradient(135deg,#f8fafc,#eef2ff 52%,#ecfeff);color:#172033;font:15px system-ui,-apple-system,sans-serif;padding:18px;overflow-x:hidden;animation:bgGlow 12s ease-in-out infinite alternate}body:before,body:after{content:"";position:fixed;width:230px;height:230px;border-radius:50%;filter:blur(55px);opacity:.22;z-index:-1;pointer-events:none;animation:float 11s ease-in-out infinite alternate}body:before{background:#ec4899;top:10%;left:-90px}body:after{background:#22d3ee;right:-100px;bottom:8%;animation-delay:-5s}@keyframes bgGlow{to{background-position:30px 20px, -20px 30px,20px -20px}}@keyframes float{to{transform:translate(45px,-35px) scale(1.2)}}@keyframes rise{from{opacity:0;transform:translateY(18px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}@keyframes shimmer{to{background-position:200% center}}@keyframes pulse{50%{box-shadow:0 0 0 7px #a78bfa18,0 18px 45px #0005}}
-.wrap{position:relative;max-width:520px;margin:18px auto;background:linear-gradient(145deg,#fffffffa,#f8fbfffa);border:1px solid #dbe4f0;border-radius:24px;padding:22px;box-shadow:0 22px 70px #64748b30;backdrop-filter:blur(18px);animation:rise .7s cubic-bezier(.2,.8,.2,1) both}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:#ffffff;color:#111827;font:15px system-ui,-apple-system,sans-serif;padding:18px;overflow-x:hidden;animation:bgGlow 12s ease-in-out infinite alternate}body:before,body:after{content:"";position:fixed;width:230px;height:230px;border-radius:50%;filter:blur(55px);opacity:.22;z-index:-1;pointer-events:none;animation:float 11s ease-in-out infinite alternate}body:before{background:#ec4899;top:10%;left:-90px}body:after{background:#22d3ee;right:-100px;bottom:8%;animation-delay:-5s}@keyframes bgGlow{to{background-position:30px 20px, -20px 30px,20px -20px}}@keyframes float{to{transform:translate(45px,-35px) scale(1.2)}}@keyframes rise{from{opacity:0;transform:translateY(18px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}@keyframes shimmer{to{background-position:200% center}}@keyframes pulse{50%{box-shadow:0 0 0 7px #a78bfa18,0 18px 45px #0005}}
+.wrap{position:relative;max-width:520px;margin:18px auto;background:#ffffff;border:1px solid #d1d5db;border-radius:24px;padding:22px;box-shadow:0 22px 70px #64748b30;backdrop-filter:blur(18px);animation:rise .7s cubic-bezier(.2,.8,.2,1) both}
 .brand{font-size:20px;font-weight:850;letter-spacing:.2px}.muted{color:#53627a}.amount{font-size:30px;font-weight:850;color:#087f8c;margin:7px 0 15px}
 .summary{background:#f1f5f9;border:1px solid #d6e0ec;border-radius:13px;padding:13px;margin:14px 0}
 .methods{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0}
 .method{min-height:112px;border:1px solid #d8e2ee;border-radius:17px;background:linear-gradient(145deg,#ffffff,#edf4ff);color:#172033;padding:13px;text-align:center;cursor:pointer;transition:transform .25s,border-color .25s,box-shadow .25s;animation:rise .5s both}.method:hover{transform:translateY(-5px);border-color:#818cf8;box-shadow:0 12px 28px #64748b30}
 .method.active{border-color:#6366f1;background:linear-gradient(145deg,#e0e7ff,#dbeafe);box-shadow:0 0 0 2px #818cf833,0 12px 30px #64748b30;animation:pulse 2s infinite}.logo{display:flex;align-items:center;justify-content:center;height:42px;margin-bottom:5px}.logo img{max-width:132px;max-height:48px;object-fit:contain;filter:drop-shadow(0 5px 10px #0004);transition:transform .25s}.method:hover .logo img{transform:scale(1.08)}
 .bkash-logo{color:#e2136e}.nagad-logo{color:#f58220}.upay-logo{color:#7b4bb7;font-size:22px;font-weight:900;letter-spacing:1px}.method small{display:block;color:#53627a;font-size:12px}
-.panel{background:#0e172b;border:1px solid #34425f;border-radius:14px;padding:15px;margin-top:14px}
+.panel{background:#f8fafc;border:1px solid #cbd5e1;border-radius:14px;padding:15px;margin-top:14px}
 .warning{background:#fff7df;border:1px solid #f2d28a;color:#704b08;padding:12px;border-radius:11px;line-height:1.55;margin:12px 0}
 .type-option{display:flex;align-items:center;gap:9px;background:#f8fafc;padding:11px;border:1px solid #d6e0ec;border-radius:10px;margin:8px 0}
 .number-row{display:flex;gap:8px;align-items:center;margin:8px 0 14px}.number{font-size:21px;font-weight:850;letter-spacing:.5px;word-break:break-word}
@@ -29,7 +29,7 @@
 <div class="summary"><div class="muted">Deposit Reference: <b id="pid"></b></div><div class="muted">আপনার নির্বাচিত ডিপোজিটের পরিমাণ</div><div class="amount" id="amount"></div></div>
 <p>আপনার পছন্দের পেমেন্ট মাধ্যম নির্বাচন করুন</p><div class="methods" id="methods"></div>
 <section id="instructions" class="panel hidden">
-<h3 id="methodTitle" style="margin:0 0 8px"></h3>
+<button id="backMethods" type="button" class="copy" style="margin-bottom:12px">← পেমেন্ট মেথড পরিবর্তন</button><h3 id="methodTitle" style="margin:0 0 8px"></h3>
 <div class="warning"><b>পেমেন্ট সম্পন্ন করার আগে নির্দেশনাগুলো মনোযোগ দিয়ে পড়ুন</b><br>আপনার নির্ধারিত ডিপোজিটের পরিমাণ <b id="exactAmount"></b> নির্বাচন করেছেন। এর সঙ্গে হুবহু মিল রেখে টাকা পাঠান। নির্ধারিত পেমেন্ট মাধ্যম ও নির্দেশনা অনুসরণ করুন। ভুল পরিমাণ বা ভুল মাধ্যমে পাঠানো অর্থ যাচাইয়ে বিলম্ব হতে পারে।</div>
 <div id="paymentTypes" class="hidden">
 <p style="margin-bottom:7px"><b>Nagad লেনদেনের ধরন নির্বাচন করুন</b></p>
@@ -60,7 +60,8 @@ async function init(){try{
  const logo=document.createElement('span');logo.className='logo';
  const logoFiles={bkash:'bkash.png',nagad:'nagad.png',rocket:'rocket.png',upay:'upay.png'};if(logoFiles[x.method]){const img=document.createElement('img');img.src='https://raw.githubusercontent.com/mdmubarokhosin/Bd-MFS-Logo/refs/heads/main/logos/png/'+logoFiles[x.method];img.alt=x.name+' official payment logo';img.loading='lazy';img.onerror=()=>{logo.textContent=x.name;logo.classList.add('upay-logo')};logo.append(img)}else{logo.classList.add('upay-logo');logo.textContent=x.name}
  const hint=document.createElement('small');hint.textContent=x.name;
- b.append(logo,hint);b.onclick=()=>choose(x,b);$('methods').append(b)}
+ b.append(logo,hint);b.onclick=()=>{location.href=location.pathname+'?method='+encodeURIComponent(x.method)};$('methods').append(b)}
+ const chosen=new URLSearchParams(location.search).get('method');if(chosen){const method=data.methods.find(x=>x.method===chosen);if(method){$('methods').classList.add('hidden');document.querySelector('#content>p').classList.add('hidden');$('instructions').classList.remove('hidden');renderDetails(method)}}
  }catch(e){$('loading').textContent=e.message}}
 function choose(x,b){selected=x;document.querySelectorAll('.method').forEach(n=>n.classList.remove('active'));b.classList.add('active');
  $('instructions').classList.remove('hidden');$('msg').textContent='';
