@@ -58,19 +58,19 @@ async function init(){try{
  if(!data.methods.length){$('methods').textContent='এই মুহূর্তে কোনো পেমেন্ট মাধ্যম চালু নেই। Admin-এর সাথে যোগাযোগ করুন।';return}
  for(const x of data.methods){const b=document.createElement('button');b.type='button';b.className='method';
  const logo=document.createElement('span');logo.className='logo';
- if(x.method==='upay'){logo.classList.add('upay-logo');logo.textContent='upay'}
- else {const img=document.createElement('img');img.src=x.method==='bkash'?'https://raw.githubusercontent.com/mdmubarokhosin/Bd-MFS-Logo/refs/heads/main/logos/png/bkash.png':'https://raw.githubusercontent.com/mdmubarokhosin/Bd-MFS-Logo/refs/heads/main/logos/png/nagad.png';img.alt=x.method==='bkash'?'bKash Logo':'Nagad Logo';logo.append(img)}
- const hint=document.createElement('small');hint.textContent=x.method==='bkash'?'bKash':(x.method==='nagad'?'Nagad':'উপায়');
+ if(x.method==='bkash'||x.method==='nagad'){const img=document.createElement('img');img.src=x.method==='bkash'?'https://raw.githubusercontent.com/mdmubarokhosin/Bd-MFS-Logo/refs/heads/main/logos/png/bkash.png':'https://raw.githubusercontent.com/mdmubarokhosin/Bd-MFS-Logo/refs/heads/main/logos/png/nagad.png';img.alt=x.name+' Logo';logo.append(img)}
+ else {logo.classList.add('upay-logo');logo.textContent=x.name}
+ const hint=document.createElement('small');hint.textContent=x.name;
  b.append(logo,hint);b.onclick=()=>choose(x,b);$('methods').append(b)}
  }catch(e){$('loading').textContent=e.message}}
 function choose(x,b){selected=x;document.querySelectorAll('.method').forEach(n=>n.classList.remove('active'));b.classList.add('active');
  $('instructions').classList.remove('hidden');$('msg').textContent='';
- const bk=x.method==='bkash', ng=x.method==='nagad', up=x.method==='upay';
- $('methodTitle').textContent=bk?'bKash Payment':(ng?'Nagad Payment':'Upay Payment');
+ const bk=x.method==='bkash', ng=x.method==='nagad';
+ $('methodTitle').textContent=x.name+' Payment';
  $('number').textContent=x.number;
  $('paymentTypes').classList.toggle('hidden',!ng);
- $('bkashRule').classList.toggle('hidden',!bk);
- if(up)$('bkashRule').textContent='উপায়ে শুধুমাত্র Send Money করবেন।';
+ $('bkashRule').classList.toggle('hidden',ng);
+ if(!bk && !ng){$('bkashRule').textContent=x.name+'-এ শুধুমাত্র Send Money করবেন।';$('bkashRule').classList.remove('hidden')}
 }
 $('copyBtn').onclick=async()=>{if(!selected)return;try{await navigator.clipboard.writeText(selected.number);$('copyBtn').textContent='Copied!'}catch(e){const t=document.createElement('textarea');t.value=selected.number;document.body.append(t);t.select();document.execCommand('copy');t.remove();$('copyBtn').textContent='Copied!'}setTimeout(()=>$('copyBtn').textContent='Copy Number',1800)};
 $('submit').onclick=async()=>{if(!selected)return $('msg').textContent='আগে পেমেন্ট মাধ্যম নির্বাচন করুন।';
