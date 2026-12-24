@@ -92,7 +92,7 @@ class TelegramAccount(Base):
  phone_number:Mapped[str]=mapped_column(String(24),unique=True)
  created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now())
 class Steps(StatesGroup):
- qty=State(); target=State(); deposit=State(); category=State(); service=State(); deletecat=State(); min_deposit=State(); payment_method=State(); payment_number=State(); service_name=State(); service_price=State(); edit_service_name=State(); edit_service_price=State()
+ qty=State(); target=State(); deposit=State(); category=State(); service=State(); deletecat=State(); min_deposit=State(); payment_method=State(); payment_number=State(); service_name=State(); service_price=State(); edit_service_name=State(); edit_service_price=State(); order_category=State(); order_service=State()
 engine=None
 Session=None
 def keyboard(admin=False):
@@ -111,15 +111,42 @@ async def start(m:Message):
  p=(m.text or "").split(maxsplit=1); ref=int(p[1]) if len(p)>1 and p[1].isdigit() else None
  async with Session() as s: await ensure_user(s,m.from_user,ref); await s.commit()
  await m.answer("✨ 🏡 <b>WELCOME TO SM SMM BOOSTER</b>\n━━━━━━━━━━━━━━━━━━━━\n🔥 মার্কেটের সেরা সার্ভিস ও প্রতিযোগিতামূলক দাম\n🤖 সহজ অর্ডার ও ডিপোজিট সিস্টেম\n💳 bKash / Nagad Manual Deposit\n🎧 দ্রুত Support\n━━━━━━━━━━━━━━━━━━━━\n👇 নিচের মেনু থেকে প্রয়োজনীয় অপশন নির্বাচন করুন।",parse_mode="HTML",reply_markup=keyboard(m.from_user.id in ADMINS))
-async def services(m:Message):
+async def services(m:Message,state:FSMContext):
  async with Session() as s:
-  cats=(await s.scalars(select(Category).where(Category.active.is_(True)).order_by(Category.id))).all()
-  smm=[c for c in cats if c.kind!="topup"]; topup=[c for c in cats if c.kind=="topup"]
- rows=[]
- if smm: rows.append([("📣 SMM SERVICES","group:smm")])
- if topup: rows.append([("🎮 PREPAID TOP-UP SERVICES","group:topup")])
- if not rows: return await m.answer("No service categories available yet.")
- await m.answer("Choose service type:",reply_markup=inline(rows))
+  cats=(await s.scalars(select(Category).where(Category.active.is_(True),Category.kind!="topup").order_by(Category.id))).all()
+ if not cats: return await m.answer("No service categories available yet.",reply_markup=keyboard(m.from_user.id in ADMINS))
+ await state.set_state(Steps.order_category)
+ await m.answer("🛒 NEW ORDER\\nনিচের মেনু থেকে ক্যাটাগরি নির্বাচন করুন।",reply_markup=ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text=c.name)] for c in cats]+[[KeyboardButton(text="⬅️ MAIN MENU")]],resize_keyboard=True))
+async def order_category_text(m:Message,state:FSMContext):
+ name=(m.text or "").strip()
+ if name=="⬅️ MAIN MENU":
+  await state.clear(); return await m.answer("Main Menu",reply_markup=keyboard(m.from_user.id in ADMINS))
+ async with Session() as s:
+  cat=await s.scalar(select(Category).where(Category.name==name,Category.active.is_(True),Category.kind!="topup"))
+  if not cat: return await m.answer("সঠিক ক্যাটাগরি নির্বাচন করুন।")
+  items=(await s.scalars(select(Service).where(Service.category_id==cat.id,Service.active.is_(True)).order_by(Service.id))).all()
+ if not items: return await m.answer("এই ক্যাটাগরিতে এখনো কোনো active service নেই।")
+ await state.update_data(order_category_id=cat.id)
+ await state.set_state(Steps.order_service)
+ await m.answer(f"📂 {cat.name}\\nনিচ থেকে সার্ভিস নির্বাচন করুন।",reply_markup=ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text=v.name)] for v in items]+[[KeyboardButton(text="⬅️ BACK TO CATEGORIES")],[KeyboardButton(text="⬅️ MAIN MENU")]],resize_keyboard=True))
+async def order_service_text(m:Message,state:FSMContext):
+ name=(m.text or "").strip()
+ data=await state.get_data()
+ if name=="⬅️ MAIN MENU":
+  await state.clear(); return await m.answer("Main Menu",reply_markup=keyboard(m.from_user.id in ADMINS))
+ if name=="⬅️ BACK TO CATEGORIES":
+  await state.clear(); return await services(m,state)
+ async with Session() as s:
+  v=await s.scalar(select(Service).where(Service.category_id==data.get("order_category_id"),Service.name==name,Service.active.is_(True)))
+ if not v: return await m.answer("সঠিক সার্ভিস নির্বাচন করুন।")
+ await state.update_data(service_id=v.id)
+ if v.pricing_type=="fixed":
+  await state.update_data(quantity=1,estimated_total=str(Decimal(v.price_per_1000).quantize(Decimal("0.01"))))
+  await state.set_state(Steps.target)
+  await m.answer(f"🎮 {v.name}\\n💵 Price: {Decimal(v.price_per_1000):.2f} BDT\\nআপনার Free Fire Player UID দিন।",reply_markup=keyboard(m.from_user.id in ADMINS))
+ else:
+  await state.set_state(Steps.qty)
+  await m.answer(f"🔢 {v.name}\\n💵 Rate: {Decimal(v.price_per_1000):.2f} BDT / 1K\\n🔻 Minimum: {v.min_quantity}\\n🔺 Maximum: {v.max_quantity}\\nQuantity লিখুন।",reply_markup=keyboard(m.from_user.id in ADMINS))
 async def price_info(m:Message):
  async with Session() as s:
   cats=(await s.scalars(select(Category).where(Category.active.is_(True),Category.kind!="topup").order_by(Category.id))).all()
@@ -657,7 +684,7 @@ async def main():
  dp.message.register(rename_category,Command("renamecat")); dp.message.register(rename_service,Command("renameservice"))
  dp.message.register(set_price,Command("setprice")); dp.message.register(set_min_deposit_command,Command("setmindeposit")); dp.message.register(add_payment_method,Steps.payment_method); dp.message.register(set_payment_number,Steps.payment_number); dp.message.register(toggle_service,Command("toggleservice"))
  dp.message.register(delete_service,Command("deleteservice"))
- dp.message.register(services,F.text.in_({"Service","🛒 NEW ORDER"})); dp.message.register(account,F.text.in_({"My Account","💸 MONEY"}))
+ dp.message.register(services,F.text.in_({"Service","🛒 NEW ORDER"})); dp.message.register(order_category_text,Steps.order_category); dp.message.register(order_service_text,Steps.order_service); dp.message.register(account,F.text.in_({"My Account","💸 MONEY"}))
  dp.message.register(deposit_start,F.text.in_({"Deposit","💰 DEPOSIT"})); dp.message.register(balance,F.text=="Balance")
  dp.message.register(support,F.text.in_({"Support","🎧 SUPPORT"})); dp.message.register(refer,F.text.in_({"Refer","🧬 REFER & EARN"}))
  dp.message.register(orders,F.text.in_({"My Order","📦 MY ORDER"})); dp.message.register(price_info,F.text=="🔔 PRICE & INFO"); dp.message.register(admin,F.text=="Admin Panel")
