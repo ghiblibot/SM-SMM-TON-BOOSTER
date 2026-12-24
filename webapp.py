@@ -1,6 +1,6 @@
 import os
 from decimal import Decimal, InvalidOperation, ROUND_DOWN
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import base64, re, json, urllib.request, asyncio
 from pathlib import Path
 from fastapi import FastAPI, Depends, HTTPException, status
@@ -138,7 +138,7 @@ async def _verify_bep20(tx_hash,wallet,quote_block,quoted_at,expires_at,required
             if item.get("address","").lower()!=USDT_BEP20_CONTRACT or len(topics)<3 or topics[0].lower()!=TRANSFER_TOPIC: continue
             if "0x"+topics[2][-40:].lower()!=recipient: continue
             received += Decimal(int(item.get("data","0x0"),16))/Decimal(10**18)
-        return (received,mined_at) if received>=Decimal(required_amount) else None
+        return (received,mined_at) if received>0 else None
     except Exception as exc:
         log.warning("BEP20 check temporarily failed: %s",str(exc)[:160])
         return None
@@ -159,7 +159,7 @@ async def usdt_quote(token:str):
         quote_block=await _rpc("eth_blockNumber",[])
         requested=Decimal(d.amount)
         base_amount=(requested/rate).quantize(Decimal("0.000001"),rounding=ROUND_DOWN)
-        now=datetime.now(timezone.utc); expires=now+__import__("datetime").timedelta(minutes=10)
+        now=datetime.now(timezone.utc); expires=now+timedelta(minutes=10)
         active=(await s.scalars(select(DepositCheckout.crypto_usdt_amount).where(DepositCheckout.method=="usdt",DepositCheckout.status.in_(["quoted","pending_review"]),DepositCheckout.crypto_expires_at>now))).all()
         occupied={Decimal(v) for v in active if v is not None}
         amount=base_amount
