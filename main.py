@@ -772,8 +772,8 @@ async def main():
   await c.execute(text("ALTER TABLE deposit_checkouts ADD COLUMN IF NOT EXISTS payment_type VARCHAR(20)"))
   await c.execute(text("ALTER TABLE payment_configs ADD COLUMN IF NOT EXISTS display_name VARCHAR(40) NOT NULL DEFAULT ''"))
  async with Session() as s:
-  # Keep one unified category inside NEW ORDER; disable previous categories without deleting history.
-  new_category_names=["🐽 NEW Service Fast"]
+  # Keep platform categories; imported provider services will be sorted into matching categories.
+  new_category_names=["🐽 NEW Service Fast","💎 Facebook Service","✈️ Telegram Service","🪪 Instagram Service","🔥 TikTok Service"]
   existing=(await s.scalars(select(Category))).all()
   for cat in existing:
    cat.name=clean_emoji(cat.name).strip()[:120]
