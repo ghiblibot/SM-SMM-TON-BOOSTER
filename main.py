@@ -491,9 +491,17 @@ async def order_status_action(c:CallbackQuery):
   if not o: return await c.answer("Order not found",show_alert=True)
   if o.status in ("completed","cancelled"): return await c.answer("Order already closed",show_alert=True)
   if status=="cancelled":
-   if o.status not in ("pending_manual","processing"): return await c.answer("Only open orders can be refunded",show_alert=True)
+   if o.status not in ("pending_manual","processing","partial"): return await c.answer("Only open orders can be refunded",show_alert=True)
+   if o.provider_order_id:
+    v=await s.get(Service,o.service_id); server=await s.get(ProviderServer,v.provider_server_id) if v and v.provider_server_id else None
+    if server and server.api_url and server.api_key:
+     try:
+      result=await provider_request(server.api_url,server.api_key,{"action":"cancel","orders":str(o.provider_order_id)})
+      accepted=isinstance(result,list) and any(str(x.get("order"))==str(o.provider_order_id) and bool(x.get("cancel")) for x in result if isinstance(x,dict))
+      if not accepted: return await c.answer("Provider cancel হয়নি; local order/refund অপরিবর্তিত।",show_alert=True)
+     except Exception as e: return await c.answer("Provider cancel failed: "+str(e)[:150],show_alert=True)
    u=await s.get(User,o.user_id)
-   if u: u.balance=Decimal(u.balance)+Decimal(o.total)
+   if u: u.balance=Decimal(u.balance or 0)+Decimal(o.total or 0)
    o.status="cancelled"
   elif status in ("processing","completed"): o.status=status
   else: return await c.answer("Invalid status",show_alert=True)
