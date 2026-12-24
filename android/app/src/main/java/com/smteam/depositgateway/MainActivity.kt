@@ -39,8 +39,8 @@ private fun GatewayHome(hasAccess: () -> Boolean, openAccess: () -> Unit) {
     val apps = listOf(
         "bKash" to "com.bKash.customerapp",
         "Nagad" to "com.konasl.nagad",
-        "Rocket" to "com.dbbl.mbanking.android",
-        "Upay" to "bd.com.upay",
+        "Rocket" to "com.dbbl.mbs.apps.main",
+        "Upay" to "bd.com.upay.customer",
         "Binance" to "com.binance.dev",
         "Bybit" to "com.bybit.app"
     )
