@@ -117,13 +117,13 @@ async def _rpc(method,params):
         return payload.get("result")
     return await asyncio.to_thread(call)
 
-async def _verify_bep20(tx_hash,wallet):
+async def _verify_bep20(tx_hash,wallet,quote_block):
     if not re.fullmatch(r"0x[a-fA-F0-9]{64}",tx_hash): return None
     try:
         receipt=await _rpc("eth_getTransactionReceipt",[tx_hash])
         if not receipt or receipt.get("status")!="0x1": return None
         latest=await _rpc("eth_blockNumber",[])
-        if int(latest,16)-int(receipt["blockNumber"],16)<12: return None
+        if int(receipt["blockNumber"],16)<=int(quote_block or 0) or int(latest,16)-int(receipt["blockNumber"],16)<12: return None
         recipient="0x"+wallet.lower().removeprefix("0x").rjust(40,"0")
         received=Decimal("0")
         for item in receipt.get("logs",[]):
@@ -146,9 +146,10 @@ async def usdt_quote(token:str):
         if not d or d.status not in ("pending_payment","awaiting_gateway"): raise HTTPException(409,"Deposit request is no longer open")
         wallet=await _setting(s,"usdt_bep20_wallet","")
         if not re.fullmatch(r"0x[a-fA-F0-9]{40}",wallet): raise HTTPException(503,"Admin has not configured a valid BEP20 wallet")
+        quote_block=await _rpc("eth_blockNumber",[])
         requested=Decimal(d.amount)
         amount=(requested/rate).quantize(Decimal("0.000001"),rounding=ROUND_DOWN)
-        ck.method="usdt"; ck.crypto_rate=rate; ck.crypto_usdt_amount=amount; ck.crypto_wallet_address=wallet; ck.crypto_requested_bdt=requested; ck.status="quoted"
+        ck.method="usdt"; ck.crypto_rate=rate; ck.crypto_usdt_amount=amount; ck.crypto_wallet_address=wallet; ck.crypto_requested_bdt=requested; ck.crypto_quote_block=int(quote_block,16); ck.status="quoted"
         await s.commit()
         return {"network":"BEP20","requested_bdt":str(requested),"usd_bdt_rate":str(rate),"usdt_amount":str(amount),"wallet_address":wallet,"warning":"শুধু BNB Smart Chain (BEP20) নেটওয়ার্কে USDT পাঠাবেন।"}
 
@@ -200,10 +201,10 @@ async def crypto_deposit_poller(bot):
         try:
             async with Session() as s:
                 pairs=(await s.execute(select(DepositCheckout,Deposit).join(Deposit,Deposit.id==DepositCheckout.deposit_id).where(DepositCheckout.method=="usdt",DepositCheckout.status=="pending_review",DepositCheckout.trx_id.is_not(None)).limit(40))).all()
-                jobs=[(ck.id,d.id,d.user_id,ck.trx_id,ck.crypto_wallet_address,ck.crypto_rate,ck.crypto_requested_bdt) for ck,d in pairs]
-            for ckid,did,uid,tx,wallet,rate,requested in jobs:
+                jobs=[(ck.id,d.id,d.user_id,ck.trx_id,ck.crypto_wallet_address,ck.crypto_rate,ck.crypto_requested_bdt,ck.crypto_quote_block) for ck,d in pairs]
+            for ckid,did,uid,tx,wallet,rate,requested,quote_block in jobs:
                 if not wallet or not rate or not requested: continue
-                received=await _verify_bep20(tx,wallet)
+                received=await _verify_bep20(tx,wallet,quote_block)
                 if received is None: continue
                 notice=None
                 async with Session() as s:
