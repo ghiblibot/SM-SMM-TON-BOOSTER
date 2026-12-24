@@ -176,6 +176,52 @@ async def delete_category(m:Message,state:FSMContext):
   if not cat: return await m.answer("Not found.")
   await s.delete(cat); await s.commit()
  await state.clear(); await m.answer("Category deleted.")
+async def rename_category(m:Message):
+ if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
+ try: cid,name=[x.strip() for x in m.text.split(" ",1)[1].split("|",1)]; cid=int(cid)
+ except Exception: return await m.answer("Use /renamecat ID | new name")
+ async with Session() as s:
+  x=await s.get(Category,cid)
+  if not x: return await m.answer("Category not found.")
+  x.name=name[:120]; await s.commit()
+ await m.answer("Category renamed.")
+async def rename_service(m:Message):
+ if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
+ try: sid,name=[x.strip() for x in m.text.split(" ",1)[1].split("|",1)]; sid=int(sid)
+ except Exception: return await m.answer("Use /renameservice ID | new name")
+ async with Session() as s:
+  x=await s.get(Service,sid)
+  if not x: return await m.answer("Service not found.")
+  x.name=name[:160]; await s.commit()
+ await m.answer("Service renamed.")
+async def set_price(m:Message):
+ if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
+ try: sid_s,p_s=[x.strip() for x in m.text.split(" ",1)[1].split("|",1)]; sid=int(sid_s); p=Decimal(p_s)
+  if not p.is_finite() or p<0: raise ValueError()
+ except Exception: return await m.answer("Use /setprice SERVICE_ID | PRICE_PER_1000")
+ async with Session() as s:
+  x=await s.get(Service,sid)
+  if not x: return await m.answer("Service not found.")
+  x.price_per_1000=p; await s.commit()
+ await m.answer("Price updated (per 1,000 units).")
+async def toggle_service(m:Message):
+ if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
+ try: sid=int(m.text.split(maxsplit=1)[1])
+ except Exception: return await m.answer("Use /toggleservice SERVICE_ID")
+ async with Session() as s:
+  x=await s.get(Service,sid)
+  if not x: return await m.answer("Service not found.")
+  x.active=not x.active; status=x.active; await s.commit()
+ await m.answer("Service is now "+("ON" if status else "OFF")+".")
+async def delete_service(m:Message):
+ if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
+ try: sid=int(m.text.split(maxsplit=1)[1])
+ except Exception: return await m.answer("Use /deleteservice SERVICE_ID")
+ async with Session() as s:
+  x=await s.get(Service,sid)
+  if not x: return await m.answer("Service not found.")
+  await s.delete(x); await s.commit()
+ await m.answer("Service deleted.")
 async def support(m:Message):
  await m.answer(f"Support: @{SUPPORT}" if SUPPORT else "Support contact not configured.")
 async def refer(m:Message,bot:Bot):
@@ -194,6 +240,9 @@ async def main():
   return await main()
  bot=Bot(TOKEN); dp=Dispatcher()
  dp.message.register(start,CommandStart()); dp.message.register(cancel,Command("cancel"))
+ dp.message.register(rename_category,Command("renamecat")); dp.message.register(rename_service,Command("renameservice"))
+ dp.message.register(set_price,Command("setprice")); dp.message.register(toggle_service,Command("toggleservice"))
+ dp.message.register(delete_service,Command("deleteservice"))
  dp.message.register(services,F.text=="Service"); dp.message.register(account,F.text=="My Account")
  dp.message.register(deposit_start,F.text=="Deposit"); dp.message.register(balance,F.text=="Balance")
  dp.message.register(support,F.text=="Support"); dp.message.register(refer,F.text=="Refer")
