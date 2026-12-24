@@ -136,7 +136,7 @@ async def price_info(m:Message):
    lines.append("")
  if not lines:
   return await m.answer("ℹ️ এখনো কোনো active SMM category বা service-এর Price Info নেই।")
- await m.answer("🔔 <b>PRICE & INFO</b>\n━━━━━━━━━━━━━━━━━━━━\n" + "\\n".join(lines) + "━━━━━━━━━━━━━━━━━━━━\n📌 সর্বশেষ আপডেটেড দাম ও সার্ভিসের তথ্য এখানে দেখানো হচ্ছে।",parse_mode="HTML")
+ await m.answer("🔔 <b>PRICE & INFO</b>\n━━━━━━━━━━━━━━━━━━━━\n" + "\n".join(lines) + "━━━━━━━━━━━━━━━━━━━━\n📌 সর্বশেষ আপডেটেড দাম ও সার্ভিসের তথ্য এখানে দেখানো হচ্ছে।",parse_mode="HTML")
 async def category(c:CallbackQuery):
  if c.data.startswith("group:"):
   kind=c.data.split(":",1)[1]
