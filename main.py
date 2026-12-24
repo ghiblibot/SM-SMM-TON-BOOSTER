@@ -149,9 +149,9 @@ async def sync_smmrx_catalog():
    else:
     v.category_id=catmap[cat].id; v.name=name; v.price_per_1000=price; v.min_quantity=mn; v.max_quantity=mx; v.active=True
   keep={v.id for v in catmap.values()}
-  cats=(await s.scalars(select(Category).where(Category.kind!="topup"))).all()
+  cats=(await s.scalars(select(Category))).all()
   for cat in cats:
-   if cat.id not in keep and cat.name!="CPM":
+   if cat.id not in keep:
     cat.active=False
     for v in (await s.scalars(select(Service).where(Service.category_id==cat.id))).all():
      if v.provider_server_id!=server.id: v.active=False
@@ -891,7 +891,7 @@ async def main():
   provider=await s.scalar(select(ProviderServer).where(ProviderServer.name=="SMMRX",ProviderServer.active.is_(True)))
   if not provider or not provider.api_url or not provider.api_key:
    # Until the new provider is configured, hide the legacy catalog without deleting order history.
-   cats=(await s.scalars(select(Category).where(Category.kind!="topup",Category.name!="CPM"))).all()
+   cats=(await s.scalars(select(Category))).all()
    for cat in cats:
     cat.active=False
     rows=(await s.scalars(select(Service).where(Service.category_id==cat.id))).all()
