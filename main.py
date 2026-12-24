@@ -740,6 +740,9 @@ async def main():
   for cat in existing:
    cat.name=clean_emoji(cat.name).strip()[:120]
   await s.flush()
+  all_services=(await s.scalars(select(Service))).all()
+  for item in all_services:
+   item.name=clean_emoji(item.name).strip()[:160]
   for cat in existing:
    if cat.kind=="topup" or "top-up" in cat.name.lower() or "top up" in cat.name.lower():
     cat.active=False
