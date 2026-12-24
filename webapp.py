@@ -1,5 +1,7 @@
 import os
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_DOWN
+from datetime import datetime, timezone
+import base64, re, json, urllib.request, asyncio
 from pathlib import Path
 from fastapi import FastAPI, Depends, HTTPException, status
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
@@ -11,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 import secrets
 
-from main import Category, Service, Deposit, DepositCheckout, PaymentConfig
+from main import Category, Service, Deposit, DepositCheckout, PaymentConfig, SystemSetting, User
 
 app = FastAPI(title="SM SMM BOOSTER")
 security = HTTPBasic()
@@ -81,7 +83,11 @@ async def checkout_info(token:str):
         d=await s.get(Deposit,ck.deposit_id)
         if not d: raise HTTPException(404,"Deposit not found")
         configs=(await s.scalars(select(PaymentConfig).where(PaymentConfig.active.is_(True)))).all()
-        return {"payment_id":d.id,"amount":str(d.amount),"status":d.status,"method":ck.method,"methods":[{"method":x.method,"name":x.display_name or x.method.title(),"number":x.number,"account_name":x.account_name} for x in configs]}
+        methods=[{"method":x.method,"name":x.display_name or x.method.title(),"number":x.number,"account_name":x.account_name} for x in configs]
+        wallet_row=await s.get(SystemSetting,"usdt_bep20_wallet")
+        wallet=wallet_row.value if wallet_row else ""
+        if wallet and not any(x["method"]=="usdt" for x in methods): methods.append({"method":"usdt","name":"USDT","number":"","account_name":"BEP20"})
+        return {"payment_id":d.id,"amount":str(d.amount),"status":d.status,"method":ck.method,"methods":methods}
 
 @app.post("/api/checkout/{token}/submit")
 async def checkout_submit(token:str,payload:dict):
