@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SM SMM BOOSTER</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1020;--panel:#151d33;--line:#293550;--text:#eef3ff;--muted:#9eabc5;--accent:#5eead4}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at top right,#1b3150 0,transparent 40%),var(--bg);color:var(--text);font:15px system-ui,Arial,sans-serif}
+header{padding:26px 18px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:12px;max-width:1100px;margin:auto}
+.brand{font-size:21px;font-weight:800;letter-spacing:.3px}.tag{color:var(--muted);font-size:12px}
+main{max-width:1100px;margin:28px auto;padding:0 16px}.intro{margin-bottom:22px}.intro h1{font-size:28px;margin:0 0 8px}.intro p{color:var(--muted);margin:0}
+.toolbar{display:flex;gap:10px;flex-wrap:wrap;margin:18px 0}.btn,input,select{border:1px solid var(--line);background:var(--panel);color:var(--text);padding:11px 13px;border-radius:10px}.btn{cursor:pointer}.btn.primary{background:var(--accent);color:#06221f;border:0;font-weight:700}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px}.card{background:linear-gradient(160deg,#18233b,#111a2d);border:1px solid var(--line);border-radius:16px;padding:17px}.card h2{font-size:18px;margin:0 0 12px}.service{padding:12px 0;border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:12px}.price{color:var(--accent);font-weight:700;white-space:nowrap}.muted{color:var(--muted)}.panel{display:none;background:var(--panel);border:1px solid var(--line);padding:18px;border-radius:14px;margin-top:22px}.panel.show{display:block}.row{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}.row input,.row select{flex:1;min-width:140px}.small{font-size:12px;color:var(--muted)}#message{margin:12px 0;color:var(--accent)}button:disabled{opacity:.5}
+</style></head><body>
+<header><div><div class="brand">SM SMM BOOSTER</div><div class="tag">Services • Orders • Account</div></div><button class="btn" id="adminToggle">Admin Panel</button></header>
+<main><section class="intro"><h1>Available Services</h1><p>Categories and prices are synced from the same database used by the Telegram bot.</p></section>
+<div class="toolbar"><button class="btn primary" id="refresh">Refresh Services</button><span class="small" id="updated"></span></div>
+<div class="grid" id="catalog"><div class="card muted">Loading services…</div></div>
+<section class="panel" id="adminPanel"><h2>Website Admin Panel</h2><p class="small">Admin credentials are configured privately in the hosting environment. They are never displayed here.</p>
+<div class="row"><input id="catName" placeholder="New category name"><button class="btn primary" id="addCat">Add Category</button></div>
+<div class="row"><select id="serviceCat"><option value="">Choose category</option></select><input id="serviceName" placeholder="Service name"><input id="servicePrice" type="number" min="0" step="0.0001" placeholder="Price per 1,000"><button class="btn primary" id="addService">Add Service</button></div>
+<div id="adminCatalog"></div><div id="message"></div><p class="small">Telegram personal-account OTP/2FA collection and artificial ad-click automation are not included.</p></section></main>
+<script>
+let auth=null, data=null;
+const $=id=>document.getElementById(id);
+async function api(path,opts={}){opts.headers={...(opts.headers||{}),'Content-Type':'application/json'};if(auth)opts.headers.Authorization='Basic '+btoa(auth);const r=await fetch(path,opts);let d={};try{d=await r.json()}catch{}if(!r.ok)throw new Error(d.detail||('HTTP '+r.status));return d}
+function renderCatalog(d){data=d;const root=$('catalog');root.innerHTML='';if(!d.categories.length){root.innerHTML='<div class="card muted">No active services yet.</div>';return}for(const c of d.categories){const el=document.createElement('article');el.className='card';const h=document.createElement('h2');h.textContent=c.name;el.append(h);if(!c.services.length){const p=document.createElement('p');p.className='muted';p.textContent='No active services';el.append(p)}for(const s of c.services){const line=document.createElement('div');line.className='service';const n=document.createElement('span');n.textContent=s.name;const price=document.createElement('span');price.className='price';price.textContent=s.price_per_1000+' / 1,000';line.append(n,price);el.append(line)}root.append(el)}$('updated').textContent='Updated: '+new Date().toLocaleTimeString()}
+async function refresh(){try{renderCatalog(await api('/api/catalog'))}catch(e){$('catalog').textContent=e.message}}
+$('refresh').onclick=refresh;
+$('adminToggle').onclick=async()=>{if(!auth){const u=prompt('Website admin username');if(u===null)return;const p=prompt('Website admin password');if(p===null)return;auth=u+':'+p}try{await loadAdmin();$('adminPanel').classList.toggle('show')}catch(e){auth=null;alert(e.message)}};
+async function loadAdmin(){const d=await api('/api/admin/catalog');$('serviceCat').innerHTML='<option value="">Choose category</option>';for(const c of d.categories){const o=document.createElement('option');o.value=c.id;o.textContent=c.name;$('serviceCat').append(o)}$('adminCatalog').innerHTML=d.categories.map(c=>'<div class="service"><span>'+escapeHtml(c.name)+' <span class="small">('+c.services.length+' services)</span></span><button class="btn" onclick="toggleCat('+c.id+','+(!c.active)+')">Toggle</button></div>'+c.services.map(s=>'<div class="service"><span>'+escapeHtml(s.name)+' · '+s.price_per_1000+'/1000</span><button class="btn" onclick="toggleSvc('+s.id+','+(!s.active)+')">Toggle</button></div>').join('')).join('');}
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+$('addCat').onclick=async()=>{try{await api('/api/admin/categories',{method:'POST',body:JSON.stringify({name:$('catName').value})});$('catName').value='';await loadAdmin();await refresh();$('message').textContent='Category added'}catch(e){$('message').textContent=e.message}};
+$('addService').onclick=async()=>{try{await api('/api/admin/services',{method:'POST',body:JSON.stringify({category_id:$('serviceCat').value,name:$('serviceName').value,price_per_1000:$('servicePrice').value})});$('serviceName').value='';$('servicePrice').value='';await loadAdmin();await refresh();$('message').textContent='Service added'}catch(e){$('message').textContent=e.message}};
+async function toggleCat(id,active){try{await api('/api/admin/categories/'+id,{method:'PATCH',body:JSON.stringify({active})});await loadAdmin();await refresh()}catch(e){$('message').textContent=e.message}}
+async function toggleSvc(id,active){try{await api('/api/admin/services/'+id,{method:'PATCH',body:JSON.stringify({active})});await loadAdmin();await refresh()}catch(e){$('message').textContent=e.message}}
+refresh();
+</script></body></html>
