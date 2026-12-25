@@ -909,7 +909,7 @@ async def admin_action(c:CallbackQuery,state:FSMContext):
   await c.message.answer("📢 Broadcast message লিখুন। এটি Preview দেখাবে; Confirm না করা পর্যন্ত কাউকে পাঠানো হবে না।")
  elif a=="broadcast_send":
   data=await state.get_data(); body=data.get("broadcast_text")
-  if not body or await state.get_state()!=Steps.broadcast_confirm:
+  if not body or await state.get_state()!=Steps.broadcast_confirm.state:
    await state.clear(); await c.answer("Broadcast draft পাওয়া যায়নি। আবার শুরু করুন।",show_alert=True); return
   await state.clear()
   await c.answer("Broadcast started")
