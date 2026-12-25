@@ -193,9 +193,10 @@ async def sync_provider_catalog(provider_name):
     rows.append((pid,name,cat,service_type,rate,mn,mx))
   except Exception: pass
  if not rows: raise RuntimeError(provider_name+": no valid services returned; existing catalog was preserved.")
- # Smmzom website catalog rates are BDT per 1,000: use them unchanged.
- # Keep FX conversion only for other providers such as SMMRX.
- usd_bdt=Decimal("1") if provider_name.strip().lower()=="smmzom" else await get_usd_bdt_rate()
+ # Smmzom catalog rates are handled as BDT per 1,000; do not apply USD/BDT FX.
+ # Other providers such as SMMRX retain their USD-to-BDT conversion.
+ is_smmzom=provider_name.strip().lower()=="smmzom"
+ usd_bdt=Decimal("1") if is_smmzom else await get_usd_bdt_rate()
  async with Session() as s:
   catmap={}
   for pid,name,cat,service_type,rate,mn,mx in rows:
@@ -209,10 +210,15 @@ async def sync_provider_catalog(provider_name):
   for v in old:
    if v.provider_service_id not in incoming: v.active=False
   setting=await s.get(SystemSetting,"provider_markup")
-  markup=Decimal("0") if provider_name.strip().lower()=="smmzom" else (Decimal(setting.value) if setting and setting.value else Decimal("2"))
+  provider_markup=Decimal(setting.value) if setting and setting.value else Decimal("2")
   for pid,name,cat,service_type,rate,mn,mx in rows:
    v=await s.scalar(select(Service).where(Service.provider_server_id==server.id,Service.provider_service_id==pid))
-   package_type=service_type.strip().lower()=="package" and provider_name.strip().lower()!="smmzom"
+   package_type=service_type.strip().lower()=="package" and not is_smmzom
+   if is_smmzom:
+    # Customer price per 1K: website rate + tiered BDT margin.
+    markup=Decimal("2") if rate<=Decimal("20") else Decimal("5")
+   else:
+    markup=provider_markup
    price=(rate*usd_bdt+markup).quantize(Decimal("0.0001"))
    if v is None:
     v=Service(category_id=catmap[cat].id,name=name,price_per_1000=price,pricing_type="fixed" if package_type else "per_1000",min_quantity=1 if package_type else mn,max_quantity=1 if package_type else mx,active=True,provider_service_id=pid,provider_type=service_type,provider_server_id=server.id)
