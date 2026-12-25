@@ -786,7 +786,7 @@ async def admin_action(c:CallbackQuery,state:FSMContext):
   if not xs: await c.message.answer(" No open orders.")
   for o in xs:
    async with Session() as s: v=await s.get(Service,o.service_id)
-   await c.message.answer(f" Order #{o.id}\nUser: {o.user_id}\nService: {v.name if v else o.service_id}\nQuantity: {o.quantity}\nCost: {o.total} BDT\nStatus: {o.status}\nTarget: {o.target}",reply_markup=inline([[(" Processing",f"orderstatus:processing:{o.id}")],[(" Completed",f"orderstatus:completed:{o.id}")],[("↩ Cancel + Refund",f"orderstatus:cancelled:{o.id}")]]))
+   await c.message.answer(f" Order #{o.id}\nProvider Website Order ID: {o.provider_order_id or "Not submitted"}\nUser: {o.user_id}\nService: {v.name if v else o.service_id}\nQuantity: {o.quantity}\nCost: {o.total} BDT\nStatus: {o.status}\nTarget: {o.target}",reply_markup=inline([[(" Processing",f"orderstatus:processing:{o.id}")],[(" Completed",f"orderstatus:completed:{o.id}")],[("↩ Cancel + Refund",f"orderstatus:cancelled:{o.id}")]]))
  elif a=="deposits":
   async with Session() as s: xs=(await s.scalars(select(Deposit).where(Deposit.status=="pending_review").order_by(Deposit.id))).all()
   if not xs: await c.message.answer(" No pending deposits.")
