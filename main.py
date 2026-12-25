@@ -480,7 +480,7 @@ async def choose_service(c:CallbackQuery,state:FSMContext):
   await state.update_data(quantity=1,estimated_total=str(Decimal(v.price_per_1000).quantize(Decimal("0.01"))))
   await state.set_state(Steps.target)
   prompt="আপনার Target Link দিন।" if v.provider_service_id else "আপনার Free Fire Player UID দিন।"
-  await c.message.answer(f" <b>{v.name}</b>\n Price: <b>{Decimal(v.price_per_1000):.2f} BDT</b>\n\n{prompt}",parse_mode="HTML")
+  await c.message.answer(f" <b>{v.name}</b>\n Price: <b>{Decimal(v.price_per_1000):.2f} BDT</b>\n\n{prompt}",parse_mode="HTML",reply_markup=order_back_keyboard())
  else:
   await state.set_state(Steps.qty)
   await c.message.answer(f" <b>Enter Quantity</b>\n\n Service: <b>{v.name}</b>\n Rate: <b>{Decimal(v.price_per_1000):.2f} BDT / 1K</b>\n Minimum: <b>{v.min_quantity}</b>\n Maximum: <b>{v.max_quantity}</b>\n\nশুধু quantity number লিখুন।",parse_mode="HTML",reply_markup=order_back_keyboard())
