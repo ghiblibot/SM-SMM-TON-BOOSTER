@@ -367,7 +367,7 @@ OFFICIAL_CHANNEL_ID="@sm_smm_booster_official"
 class MandatoryJoinMiddleware(BaseMiddleware):
  async def __call__(self, handler, event, data):
   user=getattr(event,"from_user",None)
-  if user is None or user.id in ADMINS or (isinstance(event,CallbackQuery) and event.data=="join:check"):
+  if user is None or (isinstance(event,CallbackQuery) and event.data=="join:check"):
    return await handler(event,data)
   bot=data.get("bot")
   if bot is None:
