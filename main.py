@@ -45,6 +45,7 @@ class Service(Base):
  max_quantity:Mapped[int]=mapped_column(Integer,default=100000)
  active:Mapped[bool]=mapped_column(Boolean,default=True)
  provider_service_id:Mapped[str|None]=mapped_column(String(80),nullable=True,index=True)
+ provider_type:Mapped[str]=mapped_column(String(80),default="Default")
  provider_server_id:Mapped[int|None]=mapped_column(ForeignKey("provider_servers.id"),nullable=True)
 class Order(Base):
  __tablename__="orders"
@@ -112,7 +113,7 @@ class TelegramAccount(Base):
  phone_number:Mapped[str]=mapped_column(String(24),unique=True)
  created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now())
 class Steps(StatesGroup):
- qty=State(); target=State(); deposit=State(); category=State(); service=State(); deletecat=State(); min_deposit=State(); payment_method=State(); payment_number=State(); service_name=State(); service_price=State(); edit_service_name=State(); edit_service_price=State(); order_category=State(); order_service=State(); add_server=State(); provider_url=State(); provider_key=State(); provider_markup=State(); referral_percent=State()
+ qty=State(); target=State(); deposit=State(); category=State(); service=State(); deletecat=State(); min_deposit=State(); payment_method=State(); payment_number=State(); service_name=State(); service_price=State(); edit_service_name=State(); edit_service_price=State(); order_category=State(); order_service=State(); add_server=State(); provider_url=State(); provider_key=State(); provider_markup=State(); provider_extra=State(); referral_percent=State()
 engine=None
 Session=None
 async def provider_request(api_url, api_key, params):
@@ -152,57 +153,90 @@ async def get_usd_bdt_rate():
  except Exception as e:
   log.warning("Live USD/BDT rate unavailable; using fallback BDT %s: %s",fallback,str(e)[:160])
   return fallback
-async def provider_catalog_poller():
- while True:
-  try:
-   await asyncio.sleep(60)
-   if await configure_smmrx_from_env():
-    count,cats=await sync_smmrx_catalog()
-    log.info("SMMRX catalog refreshed: %s services in %s categories",count,cats)
-  except Exception as e: log.warning("SMMRX catalog refresh failed: %s",str(e)[:200])
-async def sync_smmrx_catalog():
- async with Session() as s: server=await s.scalar(select(ProviderServer).where(ProviderServer.name=="SMMRX",ProviderServer.active.is_(True)))
- if not server or not server.api_url or not server.api_key: raise RuntimeError("আগে Admin Panel থেকে SMMRX API configure করুন।")
+async def configure_smmzom_from_env():
+ api_url=os.getenv("SMMZOM_API_URL","https://smmzom.com/api/v2").strip()
+ api_key=os.getenv("SMMZOM_API_KEY","").strip()
+ if not api_key: return False
+ result=await provider_request(api_url,api_key,{"action":"balance"})
+ if not isinstance(result,dict) or "balance" not in result:
+  raise RuntimeError("Smmzom API balance verification failed")
+ async with Session() as s:
+  x=await s.scalar(select(ProviderServer).where(ProviderServer.name=="Smmzom"))
+  if x is None:
+   x=ProviderServer(name="Smmzom",api_url=api_url,api_key=api_key,active=True); s.add(x)
+  else:
+   x.api_url=api_url; x.api_key=api_key; x.active=True
+  setting=await s.get(SystemSetting,"provider_markup")
+  if setting is None: s.add(SystemSetting(key="provider_markup",value="2"))
+  await s.commit()
+ return True
+async def sync_provider_catalog(provider_name):
+ async with Session() as s:
+  server=await s.scalar(select(ProviderServer).where(ProviderServer.name==provider_name,ProviderServer.active.is_(True)))
+ if not server or not server.api_url or not server.api_key:
+  raise RuntimeError(provider_name+" API is not configured.")
  data=await provider_request(server.api_url,server.api_key,{"action":"services"})
- if not isinstance(data,list): raise RuntimeError(str(data.get("error","Invalid service list")) if isinstance(data,dict) else "Invalid service list")
+ if not isinstance(data,list):
+  raise RuntimeError(str(data.get("error","Invalid service list")) if isinstance(data,dict) else "Invalid service list")
  rows=[]
  for x in data:
   try:
-   pid=str(x["service"]); name=str(x["name"]).strip()[:160]; cat=str(x.get("category") or "Other Services").strip()[:120]
+   pid=str(x["service"]); name=str(x["name"]).strip()[:160]
+   cat=str(x.get("category") or "Other Services").strip()[:120]
+   service_type=str(x.get("type") or "Default").strip()[:80]
    rate=Decimal(str(x["rate"])); mn=int(x.get("min",1)); mx=int(x.get("max",10000000))
-   if pid and name and rate.is_finite() and rate>=0 and mn>0 and mx>=mn: rows.append((pid,name,cat,rate,mn,mx))
+   if pid and name and rate.is_finite() and rate>=0 and mn>0 and mx>=mn:
+    rows.append((pid,name,cat,service_type,rate,mn,mx))
   except Exception: pass
- if not rows: raise RuntimeError("Valid service পাওয়া যায়নি; আগের catalog রাখা হয়েছে।")
+ if not rows: raise RuntimeError(provider_name+": no valid services returned; existing catalog was preserved.")
+ usd_bdt=await get_usd_bdt_rate()
  async with Session() as s:
   catmap={}
-  for pid,name,cat,rate,mn,mx in rows:
+  for pid,name,cat,service_type,rate,mn,mx in rows:
    if cat not in catmap:
     cr=await s.scalar(select(Category).where(Category.name==cat))
-    if cr is None: cr=Category(name=cat,kind="smm",active=True); s.add(cr); await s.flush()
+    if cr is None:
+     cr=Category(name=cat,kind="smm",active=True); s.add(cr); await s.flush()
     cr.active=True; cr.kind="smm"; catmap[cat]=cr
   incoming={x[0] for x in rows}
   old=(await s.scalars(select(Service).where(Service.provider_server_id==server.id))).all()
   for v in old:
    if v.provider_service_id not in incoming: v.active=False
   setting=await s.get(SystemSetting,"provider_markup")
-  markup=Decimal("2")
-  usd_bdt=await get_usd_bdt_rate()
-  for pid,name,cat,rate,mn,mx in rows:
+  markup=Decimal(setting.value) if setting and setting.value else Decimal("2")
+  for pid,name,cat,service_type,rate,mn,mx in rows:
    v=await s.scalar(select(Service).where(Service.provider_server_id==server.id,Service.provider_service_id==pid))
    price=(rate*usd_bdt+markup).quantize(Decimal("0.0001"))
    if v is None:
-    v=Service(category_id=catmap[cat].id,name=name,price_per_1000=price,pricing_type="per_1000",min_quantity=mn,max_quantity=mx,active=True,provider_service_id=pid,provider_server_id=server.id); s.add(v)
+    v=Service(category_id=catmap[cat].id,name=name,price_per_1000=price,pricing_type="per_1000",min_quantity=mn,max_quantity=mx,active=True,provider_service_id=pid,provider_type=service_type,provider_server_id=server.id)
+    s.add(v)
    else:
-    v.category_id=catmap[cat].id; v.name=name; v.price_per_1000=price; v.min_quantity=mn; v.max_quantity=mx; v.active=True
-  keep={v.id for v in catmap.values()}
-  cats=(await s.scalars(select(Category))).all()
-  for cat in cats:
-   if cat.id not in keep:
-    cat.active=False
-    for v in (await s.scalars(select(Service).where(Service.category_id==cat.id))).all():
-     if v.provider_server_id!=server.id: v.active=False
+    v.category_id=catmap[cat].id; v.name=name; v.provider_type=service_type
+    v.price_per_1000=price; v.min_quantity=mn; v.max_quantity=mx; v.active=True
   await s.commit()
  return len(rows),len(catmap)
+async def sync_smmrx_catalog():
+ return await sync_provider_catalog("SMMRX")
+async def sync_all_provider_catalogs():
+ results=[]
+ async with Session() as s:
+  servers=(await s.scalars(select(ProviderServer).where(ProviderServer.active.is_(True)).order_by(ProviderServer.id))).all()
+  names=[x.name for x in servers if x.api_url and x.api_key]
+ for name in names:
+  try:
+   count,cats=await sync_provider_catalog(name)
+   results.append((name,count,cats,None))
+   log.info("%s catalog refreshed: %s services in %s categories",name,count,cats)
+  except Exception as e:
+   results.append((name,0,0,str(e)[:200]))
+   log.warning("%s catalog refresh failed: %s",name,str(e)[:200])
+ return results
+async def provider_catalog_poller():
+ while True:
+  try:
+   await asyncio.sleep(60)
+   await sync_all_provider_catalogs()
+  except Exception as e: log.warning("Provider catalog refresh loop failed: %s",str(e)[:200])
 def clean_emoji(value):
  return str(value).replace("\\n", "\n")
 def has_emoji(value):
@@ -688,9 +722,13 @@ async def admin_action(c:CallbackQuery,state:FSMContext):
   async with Session() as s: x=await s.scalar(select(ProviderServer).where(ProviderServer.name=="SMMRX"))
   await state.set_state(Steps.provider_url); await c.message.answer("SMMRX API URL দিন (HTTPS)।\nবর্তমান: "+(x.api_url if x and x.api_url else "Not set"))
  elif a=="sync":
-  try:
-   count,cats=await sync_smmrx_catalog(); await c.message.answer(f"Catalog Sync complete. Services: {count}, Categories: {cats}. Rate: Provider rate + configured markup per 1K.")
-  except Exception as e: await c.message.answer("Sync failed: "+str(e))
+  results=await sync_all_provider_catalogs()
+  if not results: await c.message.answer("কোনো active provider configured নেই।")
+  else:
+   lines=["Provider catalog sync result:"]
+   for name,count,cats,error in results:
+    lines.append(f"{name}: "+(f"{count} services / {cats} categories" if not error else "FAILED — "+error))
+   await c.message.answer("\\n".join(lines))
  elif a=="markup": await state.set_state(Steps.provider_markup); await c.message.answer("প্রতি 1K-তে অতিরিক্ত BDT লিখুন। Default 2")
  elif a=="addserver": await state.set_state(Steps.add_server); await c.message.answer("নতুন Server name লিখুন।")
  elif a=="servers":
@@ -1118,24 +1156,21 @@ async def main():
   await c.execute(text("ALTER TABLE deposit_checkouts ADD COLUMN IF NOT EXISTS crypto_proof_image TEXT"))
   await c.execute(text("ALTER TABLE payment_configs ADD COLUMN IF NOT EXISTS display_name VARCHAR(40) NOT NULL DEFAULT ''"))
   await c.execute(text("ALTER TABLE services ADD COLUMN IF NOT EXISTS provider_service_id VARCHAR(80)"))
+  await c.execute(text("ALTER TABLE services ADD COLUMN IF NOT EXISTS provider_type VARCHAR(80) NOT NULL DEFAULT 'Default'"))
   await c.execute(text("ALTER TABLE services ADD COLUMN IF NOT EXISTS provider_server_id INTEGER REFERENCES provider_servers(id)"))
   await c.execute(text("ALTER TABLE orders ADD COLUMN IF NOT EXISTS provider_order_id VARCHAR(80)"))
- if await configure_smmrx_from_env():
-  try:
-   count,cats=await sync_smmrx_catalog()
-   log.info("Initial SMMRX catalog sync: %s services in %s categories",count,cats)
-  except Exception as e:
-   log.warning("Initial SMMRX catalog sync failed: %s",str(e)[:200])
- async with Session() as s:
-  provider=await s.scalar(select(ProviderServer).where(ProviderServer.name=="SMMRX",ProviderServer.active.is_(True)))
-  if not provider or not provider.api_url or not provider.api_key:
-   # Until the new provider is configured, hide the legacy catalog without deleting order history.
-   cats=(await s.scalars(select(Category))).all()
-   for cat in cats:
-    cat.active=False
-    rows=(await s.scalars(select(Service).where(Service.category_id==cat.id))).all()
-    for row in rows: row.active=False
-   await s.commit()
+ try:
+  await configure_smmrx_from_env()
+ except Exception as e:
+  log.warning("SMMRX environment configuration failed: %s",str(e)[:160])
+ try:
+  await configure_smmzom_from_env()
+ except Exception as e:
+  log.warning("Smmzom environment configuration failed: %s",str(e)[:160])
+ initial_sync=await sync_all_provider_catalogs()
+ for provider_name,count,cats,error in initial_sync:
+  if error: log.warning("Initial %s catalog sync failed: %s",provider_name,error)
+  else: log.info("Initial %s catalog sync: %s services in %s categories",provider_name,count,cats)
  if not TOKEN:
   log.warning("BOT_TOKEN not set. Waiting for token to be added in Render Environment.")
   while not os.getenv("BOT_TOKEN","").strip(): await asyncio.sleep(30)
