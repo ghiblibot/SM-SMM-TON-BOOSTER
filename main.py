@@ -1281,54 +1281,69 @@ async def health_server():
  log.info("Health server listening on port %s",os.getenv("PORT","10000"))
  return server
 async def provider_status_poller(bot):
+ async def check_one(snapshot,semaphore):
+  oid,uid,external_id,url,key=snapshot
+  async with semaphore:
+   try:
+    result=await provider_request(url,key,{"action":"status","order":external_id})
+    if not isinstance(result,dict) or not result.get("status"): return
+    raw=str(result["status"]).strip().lower()
+    new_status=None
+    if raw in ("completed","complete"): new_status="completed"
+    elif raw in ("canceled","cancelled","refunded","rejected","failed"): new_status="cancelled"
+    elif raw=="partial": new_status="partial"
+    elif raw in ("pending","processing","in progress","inprogress"): new_status="processing"
+    if not new_status: return
+    notify=None; refund=Decimal("0")
+    async with Session() as s:
+     row=await s.scalar(select(Order).where(Order.id==oid).with_for_update())
+     if not row or row.status in ("completed","cancelled"): return
+     if new_status=="cancelled":
+      user=await s.get(User,row.user_id)
+      refund=Decimal(row.total or 0)
+      if user: user.balance=Decimal(user.balance or 0)+refund
+     if row.status!=new_status:
+      row.status=new_status
+      notify=(row.user_id,row.id,new_status,refund)
+      await s.commit()
+    if notify:
+     who,local_id,status,amount=notify
+     message=f"Order #{local_id} update: {status.upper()}."
+     if status=="cancelled": message+=f"\nProvider থেকে cancel হওয়ায় {amount:.2f} BDT balance-এ ফেরত দেওয়া হয়েছে।"
+     elif status=="completed": message+="\nআপনার অর্ডার সম্পন্ন হয়েছে।"
+     elif status=="partial": message+="\nProvider আংশিক সম্পন্ন দেখিয়েছে।"
+     try: await bot.send_message(who,message)
+     except Exception: pass
+   except Exception as e:
+    log.warning("Provider status check failed for local order %s: %s",oid,str(e)[:200])
  while True:
   try:
    async with Session() as s:
-    pending=(await s.scalars(select(Order).where(Order.provider_order_id.is_not(None),Order.status.in_(["processing","pending","in progress"])).order_by(Order.id).limit(100))).all()
-    snapshots=[]
-    for o in pending:
-     svc=await s.get(Service,o.service_id)
-     server=await s.get(ProviderServer,svc.provider_server_id) if svc and svc.provider_server_id else None
-     if server and server.active and server.api_url and server.api_key:
-      snapshots.append((o.id,o.user_id,o.provider_order_id,server.api_url,server.api_key))
-   for oid,uid,external_id,url,key in snapshots:
-    try:
-     result=await provider_request(url,key,{"action":"status","order":external_id})
-     if not isinstance(result,dict) or not result.get("status"): continue
-     raw=str(result["status"]).strip().lower()
-     new_status=None
-     if raw in ("completed","complete"): new_status="completed"
-     elif raw in ("canceled","cancelled","refunded","rejected","failed"): new_status="cancelled"
-     elif raw in ("partial",): new_status="partial"
-     elif raw in ("pending","processing","in progress","inprogress"): new_status="processing"
-     if not new_status: continue
-     notify=None; refund=Decimal("0")
-     async with Session() as s:
-      row=await s.get(Order,oid)
-      if not row or row.status in ("completed","cancelled"): continue
-      if new_status=="cancelled":
-       user=await s.get(User,row.user_id)
-       refund=Decimal(row.total or 0)
-       if user: user.balance=Decimal(user.balance or 0)+refund
-      if row.status!=new_status:
-       row.status=new_status
-       notify=(row.user_id,row.id,new_status,refund)
-       await s.commit()
-     if notify:
-      who,local_id,status,amount=notify
-      message=f"Order #{local_id} update: {status.upper()}."
-      if status=="cancelled": message+=f"\nProvider থেকে cancel হওয়ায় {amount:.2f} BDT balance-এ ফেরত দেওয়া হয়েছে।"
-      elif status=="completed": message+="\nআপনার অর্ডার সম্পন্ন হয়েছে।"
-      elif status=="partial": message+="\nProvider আংশিক সম্পন্ন দেখিয়েছে।"
-      try: await bot.send_message(who,message)
-      except Exception: pass
-    except Exception as e: log.warning("Provider status check failed for local order %s: %s",oid,str(e)[:200])
-  except Exception as e: log.exception("Provider status poller loop failed: %s",e)
+    result=await s.execute(
+     select(Order.id,Order.user_id,Order.provider_order_id,ProviderServer.api_url,ProviderServer.api_key)
+     .join(Service,Order.service_id==Service.id)
+     .join(ProviderServer,Service.provider_server_id==ProviderServer.id)
+     .where(
+      Order.provider_order_id.is_not(None),
+      Order.status.in_(["processing","pending","in progress"]),
+      ProviderServer.active.is_(True),
+      ProviderServer.api_url.is_not(None),
+      ProviderServer.api_key.is_not(None),
+     )
+     .order_by(Order.id)
+     .limit(100)
+    )
+    snapshots=[tuple(row) for row in result.all()]
+   if snapshots:
+    semaphore=asyncio.Semaphore(8)
+    await asyncio.gather(*(check_one(snapshot,semaphore) for snapshot in snapshots))
+  except Exception as e:
+   log.exception("Provider status poller loop failed: %s",e)
   await asyncio.sleep(60)
 async def main():
  global engine,Session,TOKEN
  if not DB: raise RuntimeError("DATABASE_URL missing")
- engine=create_async_engine(DB,pool_pre_ping=True)
+ engine=create_async_engine(DB,pool_pre_ping=True,pool_size=5,max_overflow=5,pool_timeout=10,pool_recycle=1800)
  Session=async_sessionmaker(engine,expire_on_commit=False)
  async with engine.begin() as c:
   await c.run_sync(Base.metadata.create_all)
