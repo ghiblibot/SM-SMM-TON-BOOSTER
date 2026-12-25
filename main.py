@@ -206,13 +206,15 @@ async def sync_provider_catalog(provider_name):
   markup=Decimal(setting.value) if setting and setting.value else Decimal("2")
   for pid,name,cat,service_type,rate,mn,mx in rows:
    v=await s.scalar(select(Service).where(Service.provider_server_id==server.id,Service.provider_service_id==pid))
+   package_type=service_type.strip().lower()=="package"
    price=(rate*usd_bdt+markup).quantize(Decimal("0.0001"))
    if v is None:
-    v=Service(category_id=catmap[cat].id,name=name,price_per_1000=price,pricing_type="per_1000",min_quantity=mn,max_quantity=mx,active=True,provider_service_id=pid,provider_type=service_type,provider_server_id=server.id)
+    v=Service(category_id=catmap[cat].id,name=name,price_per_1000=price,pricing_type="fixed" if package_type else "per_1000",min_quantity=1 if package_type else mn,max_quantity=1 if package_type else mx,active=True,provider_service_id=pid,provider_type=service_type,provider_server_id=server.id)
     s.add(v)
    else:
     v.category_id=catmap[cat].id; v.name=name; v.provider_type=service_type
-    v.price_per_1000=price; v.min_quantity=mn; v.max_quantity=mx; v.active=True
+    v.price_per_1000=price; v.pricing_type="fixed" if package_type else "per_1000"
+    v.min_quantity=1 if package_type else mn; v.max_quantity=1 if package_type else mx; v.active=True
   await s.commit()
  return len(rows),len(catmap)
 async def sync_smmrx_catalog():
@@ -424,7 +426,8 @@ async def choose_service(c:CallbackQuery,state:FSMContext):
  if v.pricing_type=="fixed":
   await state.update_data(quantity=1,estimated_total=str(Decimal(v.price_per_1000).quantize(Decimal("0.01"))))
   await state.set_state(Steps.target)
-  await c.message.answer(f" <b>{v.name}</b>\n Price: <b>{Decimal(v.price_per_1000):.2f} BDT</b>\n\nআপনার Free Fire Player UID দিন।",parse_mode="HTML")
+  prompt="আপনার Target Link দিন।" if v.provider_service_id else "আপনার Free Fire Player UID দিন।"
+  await c.message.answer(f" <b>{v.name}</b>\n Price: <b>{Decimal(v.price_per_1000):.2f} BDT</b>\n\n{prompt}",parse_mode="HTML")
  else:
   await state.set_state(Steps.qty)
   await c.message.answer(f" <b>Enter Quantity</b>\n\n Service: <b>{v.name}</b>\n Rate: <b>{Decimal(v.price_per_1000):.2f} BDT / 1K</b>\n Minimum: <b>{v.min_quantity}</b>\n Maximum: <b>{v.max_quantity}</b>\n\nশুধু quantity number লিখুন।",parse_mode="HTML")
@@ -464,8 +467,12 @@ async def target(m:Message,state:FSMContext):
  async with Session() as s: v=await s.get(Service,data.get("service_id"))
  if v and (v.provider_type or "").strip().lower() in ("subscription","subscriptions"):
   valid=bool(link) and len(link)<=1000 and " " not in link
- elif v and v.pricing_type=="fixed":
+ elif v and v.pricing_type=="fixed" and not v.provider_service_id:
   if not link.isdigit() or not 6<=len(link)<=15: return await m.answer(" সঠিক Free Fire Player UID দিন (৬–১৫ সংখ্যার)।")
+ elif v and v.pricing_type=="fixed" and v.provider_service_id:
+  u=urlparse(link)
+  if u.scheme not in ("https","http") or not u.netloc or " " in link or len(link)>1000:
+   return await m.answer("সঠিক Target Link পাঠান।")
  else:
   try:
    u=urlparse(link)
@@ -538,7 +545,7 @@ async def order_confirm(c:CallbackQuery,state:FSMContext):
   if not v.provider_service_id or not v.provider_server_id: return await c.answer("এই সার্ভিসটি Provider-এ যুক্ত নয়। Admin-কে জানান।",show_alert=True)
   q=int(data["quantity"])
   if q<v.min_quantity or q>v.max_quantity: return await c.answer("Quantity limit changed. Please retry.",show_alert=True)
-  total=(Decimal(q)*Decimal(v.price_per_1000)/Decimal(1000)).quantize(Decimal("0.01"))
+  total=(Decimal(v.price_per_1000).quantize(Decimal("0.01")) if v.pricing_type=="fixed" else (Decimal(q)*Decimal(v.price_per_1000)/Decimal(1000)).quantize(Decimal("0.01")))
   if Decimal(u.balance)<total:
    await c.answer("Insufficient balance. আগে Deposit করুন।",show_alert=True)
    await c.message.answer(f"পর্যাপ্ত Balance নেই।\nOrder Cost: {total:.2f} BDT\nAvailable: {Decimal(u.balance):.2f} BDT",reply_markup=keyboard(c.from_user.id in ADMINS))
@@ -563,7 +570,7 @@ async def order_confirm(c:CallbackQuery,state:FSMContext):
    provider_params.update(extra_value)
   else:
    provider_params["link"]=data["target"]
-   if extra_key not in ("comments","usernames"):
+   if provider_type not in ("package",) and extra_key not in ("comments","usernames"):
     provider_params["quantity"]=str(q)
    if extra_key and extra_value is not None: provider_params[extra_key]=str(extra_value)
   result=await provider_request(server.api_url,server.api_key,provider_params)
