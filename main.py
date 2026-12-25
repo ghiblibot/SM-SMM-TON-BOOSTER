@@ -114,7 +114,7 @@ class TelegramAccount(Base):
  phone_number:Mapped[str]=mapped_column(String(24),unique=True)
  created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now())
 class Steps(StatesGroup):
- qty=State(); target=State(); deposit=State(); category=State(); service=State(); deletecat=State(); min_deposit=State(); payment_method=State(); payment_number=State(); service_name=State(); service_price=State(); edit_service_name=State(); edit_service_price=State(); order_category=State(); order_service=State(); add_server=State(); provider_url=State(); provider_key=State(); provider_markup=State(); provider_extra=State(); referral_percent=State()
+ qty=State(); target=State(); deposit=State(); category=State(); service=State(); deletecat=State(); min_deposit=State(); payment_method=State(); payment_number=State(); service_name=State(); service_price=State(); edit_service_name=State(); edit_service_price=State(); order_category=State(); order_service=State(); add_server=State(); provider_url=State(); provider_key=State(); provider_markup=State(); provider_extra=State(); referral_percent=State(); broadcast=State(); broadcast_confirm=State()
 engine=None
 Session=None
 async def provider_request(api_url, api_key, params):
@@ -796,9 +796,42 @@ async def deposit_amount(m:Message,state:FSMContext):
   u=await s.get(User,m.from_user.id)
   current_balance=Decimal(u.balance or 0) if u else Decimal("0")
  await m.answer(f" <b>DEPOSIT SUMMARY</b>\n━━━━━━━━━━━━━━━━━━━━\n Telegram ID: <code>{m.from_user.id}</code>\n Current Balance: <b>{current_balance:.2f} BDT</b>\n Deposit Amount: <b>{amount_text} BDT</b>\n Payment ID: <code>#{row.id}</code>\n Status: <b>Pending Payment</b>\n━━━━━━━━━━━━━━━━━━━━\n নিচের <b>PAY NOW</b> বাটনে চাপ দিয়ে Admin Panel থেকে চালু রাখা যেকোনো Payment Method নির্বাচন করুন। টাকা পাঠিয়ে Sender Number ও TrxID জমা দিন। Admin যাচাই করে Approve করলে Balance যোগ হবে।",parse_mode="HTML",reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=" PAY NOW",url=checkout_url,style="success")]]) if checkout_url else keyboard(m.from_user.id in ADMINS))
+async def run_broadcast(bot:Bot,admin_id:int,message_text:str):
+ sent=0; failed=0
+ try:
+  async with Session() as s:
+   user_ids=(await s.scalars(select(User.id).order_by(User.id))).all()
+  total=len(user_ids)
+  for index,uid in enumerate(user_ids,1):
+   try:
+    await bot.send_message(uid,message_text)
+    sent+=1
+   except Exception as e:
+    retry_after=getattr(e,"retry_after",None)
+    if retry_after:
+     await asyncio.sleep(float(retry_after)+0.5)
+     try:
+      await bot.send_message(uid,message_text); sent+=1
+     except Exception: failed+=1
+    else: failed+=1
+   if index%20==0: await asyncio.sleep(1)
+  await bot.send_message(admin_id,f"📢 Broadcast সম্পন্ন।\\nমোট: {total}\\nপৌঁছেছে: {sent}\\nব্যর্থ: {failed}")
+ except Exception:
+  log.exception("Broadcast worker failed")
+  try: await bot.send_message(admin_id,f"Broadcast worker error. সফলভাবে পাঠানো হয়েছে: {sent}; ব্যর্থ: {failed}")
+  except Exception: pass
+async def broadcast_draft(m:Message,state:FSMContext):
+ if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
+ body=(m.text or "").strip()
+ if not body: return await m.answer("খালি Broadcast পাঠানো যাবে না। Text লিখুন।")
+ if len(body)>4000: return await m.answer("Telegram message সর্বোচ্চ 4000 characters রাখুন।")
+ await state.update_data(broadcast_text=body)
+ await state.set_state(Steps.broadcast_confirm)
+ preview=body if len(body)<=3000 else body[:3000]+"…"
+ await m.answer("📢 <b>Broadcast Preview</b>\\n━━━━━━━━━━━━━━━━━━━━\\n"+html.escape(preview)+"\\n━━━━━━━━━━━━━━━━━━━━\\nএটি সব registered user-কে পাঠানো হবে। পাঠানোর আগে নিশ্চিত করুন।",parse_mode="HTML",reply_markup=inline([[( "✅ Confirm Send","adm:broadcast_send"),("❌ Cancel","adm:broadcast_cancel")]]))
 async def admin(m:Message):
  if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
- await m.answer(" <b>SM SMM TON BOOSTER — Admin Panel</b>",parse_mode="HTML",reply_markup=inline([[(" Pending Deposits","adm:deposits"),(" Pending Orders","adm:orders")],[(" SMMRX API Setup","adm:provider"),(" Sync Catalog","adm:sync")],[(" Markup +2/1K","adm:markup"),(" Provider Status","adm:servers")],[(" Edit Deposit Settings","adm:editdeposit")],[(" Referral Bonus %","adm:referral")]]))
+ await m.answer(" <b>SM SMM TON BOOSTER — Admin Panel</b>",parse_mode="HTML",reply_markup=inline([[(" Pending Deposits","adm:deposits"),(" Pending Orders","adm:orders")],[(" SMMRX API Setup","adm:provider"),(" Sync Catalog","adm:sync")],[(" Markup +2/1K","adm:markup"),(" Provider Status","adm:servers")],[(" Edit Deposit Settings","adm:editdeposit")],[(" Referral Bonus %","adm:referral")],[(" 📢 Broadcast","adm:broadcast")]]))
 async def deposit_review(c:CallbackQuery):
  if c.from_user.id not in ADMINS: return await c.answer("Unauthorized",show_alert=True)
  action,raw=c.data.split(":",1); dep_id=int(raw)
@@ -871,6 +904,23 @@ async def order_status_action(c:CallbackQuery):
 async def admin_action(c:CallbackQuery,state:FSMContext):
  if c.from_user.id not in ADMINS: return await c.answer("Unauthorized",show_alert=True)
  a=c.data.split(":")[1]
+ if a=="broadcast":
+  await state.set_state(Steps.broadcast)
+  await c.message.answer("📢 Broadcast message লিখুন। এটি Preview দেখাবে; Confirm না করা পর্যন্ত কাউকে পাঠানো হবে না।")
+ elif a=="broadcast_send":
+  data=await state.get_data(); body=data.get("broadcast_text")
+  if not body or await state.get_state()!=Steps.broadcast_confirm.state:
+   await state.clear(); await c.answer("Broadcast draft পাওয়া যায়নি। আবার শুরু করুন।",show_alert=True); return
+  await state.clear()
+  await c.answer("Broadcast started")
+  asyncio.create_task(run_broadcast(c.bot,c.from_user.id,body),name="admin-broadcast")
+  await c.message.answer("📢 Broadcast background-এ শুরু হয়েছে। শেষ হলে এখানে delivery report আসবে।")
+  return
+ elif a=="broadcast_cancel":
+  await state.clear()
+  await c.answer("Cancelled")
+  await c.message.answer("Broadcast বাতিল করা হয়েছে।")
+  return
  if a=="referral":
   async with Session() as s:
    setting=await s.get(SystemSetting,"referral_percent")
@@ -1356,6 +1406,7 @@ async def main():
  dp.message.outer_middleware(MandatoryJoinMiddleware())
  dp.callback_query.outer_middleware(MandatoryJoinMiddleware())
  dp.message.register(start,CommandStart()); dp.message.register(cancel,Command("cancel"))
+ dp.message.register(broadcast_draft,Steps.broadcast)
  dp.message.register(rename_category,Command("renamecat")); dp.message.register(rename_service,Command("renameservice"))
  dp.message.register(set_price,Command("setprice")); dp.message.register(set_min_deposit_command,Command("setmindeposit")); dp.message.register(add_payment_method,Steps.payment_method); dp.message.register(set_payment_number,Steps.payment_number); dp.message.register(toggle_service,Command("toggleservice"))
  dp.message.register(delete_service,Command("deleteservice"))
@@ -1367,6 +1418,7 @@ async def main():
  dp.callback_query.register(admin_action,F.data.startswith("adm:")); dp.callback_query.register(select_service_category,F.data.startswith("svcaddcat:")); dp.callback_query.register(deposit_review,F.data.startswith("dapprove:") | F.data.startswith("dreject:")); dp.callback_query.register(order_confirm,F.data=="order:confirm"); dp.callback_query.register(order_back,F.data=="order:back"); dp.callback_query.register(order_cancel,F.data=="order:cancel"); dp.callback_query.register(order_status_action,F.data.startswith("orderstatus:")); dp.callback_query.register(history_page,F.data.startswith("history:"))
  dp.message.register(quantity,Steps.qty); dp.message.register(target,Steps.target); dp.message.register(provider_extra_input,Steps.provider_extra); dp.message.register(deposit_amount,Steps.deposit)
  dp.message.register(add_category,Steps.category); dp.message.register(add_provider_server,Steps.add_server); dp.message.register(provider_url_input,Steps.provider_url); dp.message.register(provider_key_input,Steps.provider_key); dp.message.register(provider_markup_input,Steps.provider_markup); dp.message.register(referral_percent_input,Steps.referral_percent); dp.message.register(service_name,Steps.service_name); dp.message.register(service_price,Steps.service_price); dp.message.register(edit_service_name,Steps.edit_service_name); dp.message.register(edit_service_price,Steps.edit_service_price); dp.message.register(add_service,Steps.service); dp.message.register(delete_category,Steps.deletecat); dp.message.register(set_min_deposit,Steps.min_deposit); dp.message.register(add_payment_method,Steps.payment_method); dp.message.register(set_payment_number,Steps.payment_number)
+ dp.message.register(broadcast_draft,Steps.broadcast_confirm)
  dp.message.register(back_to_main,F.text.func(lambda value: normalize_button_text(value)=="⬅️ BACK"))
  import uvicorn
  from fastapi import Request, HTTPException
