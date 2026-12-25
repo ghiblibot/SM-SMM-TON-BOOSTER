@@ -1,4 +1,4 @@
-import asyncio, logging, os, secrets, re, unicodedata, json, html, urllib.request, urllib.parse, urllib.error
+import asyncio, logging, os, secrets, hashlib, re, unicodedata, json, html, urllib.request, urllib.parse, urllib.error
 from decimal import Decimal, InvalidOperation
 from datetime import datetime, timezone
 from urllib.parse import urlparse
@@ -1367,7 +1367,7 @@ async def main():
  webhook_base=(os.getenv("PUBLIC_BASE_URL") or os.getenv("RENDER_EXTERNAL_URL") or "").strip().rstrip("/")
  if not webhook_base:
   raise RuntimeError("PUBLIC_BASE_URL or RENDER_EXTERNAL_URL is required for Telegram webhook mode")
- webhook_secret=os.getenv("TELEGRAM_WEBHOOK_SECRET","").strip() or secrets.token_urlsafe(32)
+ webhook_secret=os.getenv("TELEGRAM_WEBHOOK_SECRET","").strip() or hashlib.sha256(("sm-smm-booster-webhook:" + TOKEN).encode()).hexdigest()
 
  async def telegram_webhook(request:Request):
   supplied=request.headers.get("X-Telegram-Bot-Api-Secret-Token","")
