@@ -140,20 +140,8 @@ async def configure_smmrx_from_env():
   await s.commit()
  return True
 async def get_usd_bdt_rate():
- fallback=Decimal(os.getenv("SMMRX_USD_BDT_FALLBACK","135"))
- def fetch():
-  req=urllib.request.Request("https://open.er-api.com/v6/latest/USD",headers={"User-Agent":"SM-SMM-BOOSTER/1.0"})
-  with urllib.request.urlopen(req,timeout=15) as response:
-   return json.loads(response.read().decode("utf-8"))
- try:
-  data=await asyncio.to_thread(fetch)
-  if data.get("result")!="success": raise RuntimeError("FX rate source returned an unsuccessful response")
-  rate=Decimal(str(data.get("rates",{}).get("BDT","")))
-  if not rate.is_finite() or rate<50 or rate>300: raise RuntimeError("FX rate is outside the expected range")
-  return rate
- except Exception as e:
-  log.warning("Live USD/BDT rate unavailable; using fallback BDT %s: %s",fallback,str(e)[:160])
-  return fallback
+ # Fixed conversion rate requested by the owner: 1 USD = BDT 130.
+ return Decimal("130")
 async def configure_smmzom_from_env():
  api_url=os.getenv("SMMZOM_API_URL","https://smmzom.com/api/v2").strip()
  api_key=os.getenv("SMMZOM_API_KEY","").strip()
@@ -214,13 +202,14 @@ async def sync_provider_catalog(provider_name):
   provider_markup=Decimal(setting.value) if setting and setting.value else Decimal("2")
   for pid,name,cat,service_type,rate,mn,mx in rows:
    v=await s.scalar(select(Service).where(Service.provider_server_id==server.id,Service.provider_service_id==pid))
-   package_type=service_type.strip().lower()=="package" and not is_smmzom
-   if is_smmzom:
-    # Customer price per 1K: website rate + tiered BDT margin.
-    markup=(Decimal("0") if rate<Decimal("3") else Decimal("2") if rate<=Decimal("20") else Decimal("5") if rate<=Decimal("100") else Decimal("10") if rate<=Decimal("300") else Decimal("20"))
-   else:
-    markup=provider_markup
-   price=(rate*usd_bdt+markup).quantize(Decimal("0.0001"))
+   # Smmzom catalog rates are already BDT; other providers are USD and
+   # converted at the fixed BDT 130/USD rate above. Apply one markup tier
+   # to the provider's original rate expressed in BDT, then calculate all
+   # service types (including Package) per 1,000 units.
+   base_rate=rate if is_smmzom else rate*usd_bdt
+   markup=(Decimal("0") if base_rate<Decimal("3") else Decimal("2") if base_rate<=Decimal("20") else Decimal("5") if base_rate<=Decimal("100") else Decimal("10") if base_rate<=Decimal("300") else Decimal("20"))
+   package_type=False
+   price=(base_rate+markup).quantize(Decimal("0.0001"))
    if v is None:
     v=Service(category_id=catmap[cat].id,name=name,price_per_1000=price,pricing_type="fixed" if package_type else "per_1000",min_quantity=1 if package_type else mn,max_quantity=1 if package_type else mx,active=True,provider_service_id=pid,provider_type=service_type,provider_server_id=server.id)
     s.add(v)
