@@ -409,9 +409,6 @@ async def back_to_main(m:Message,state:FSMContext):
   if current==Steps.target.state: return await target(m,state)
   if current==Steps.provider_extra.state: return await provider_extra_input(m,state)
   if current==Steps.order_service.state: return await services(m,state)
-  if current==Steps.broadcast.state or current==Steps.broadcast_confirm.state:
-   await state.clear()
-   return await admin(m)
   if current and m.from_user.id in ADMINS:
    await state.clear()
    return await admin(m)
