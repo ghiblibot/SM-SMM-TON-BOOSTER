@@ -468,7 +468,7 @@ async def quantity(m:Message,state:FSMContext):
  if data.get("is_telegram_service"):
   await m.answer(f" <b>Telegram Channel Post Link দিন</b>\n\n Quantity: <b>{q}</b>\n Order Cost: <b>{total:.2f} BDT</b>\n\nআপনার Telegram channel-এর নির্দিষ্ট post-এর link পাঠান।\nExample:\n<code>https://t.me/channelname/123</code>\n\nনিচে শুধু Back বাটন থাকবে।",parse_mode="HTML",reply_markup=order_back_keyboard())
  else:
-  await m.answer(f" <b>Submit Target Link</b>\n\n Quantity: <b>{q}</b>\n Order Cost: <b>{total:.2f} BDT</b>\n\nএখন post/profile/video-এর সম্পূর্ণ public link পাঠান।\nExample:\n<code>https://t.me/example/123</code>\n\n↩ Back করতে /cancel লিখুন।",parse_mode="HTML")
+  await m.answer(f" <b>Submit Target Link</b>\n\n Quantity: <b>{q}</b>\n Order Cost: <b>{total:.2f} BDT</b>\n\nএখন post/profile/video-এর সম্পূর্ণ public link পাঠান।\nExample:\n<code>https://t.me/example/123</code>",parse_mode="HTML",reply_markup=order_back_keyboard())
 async def target(m:Message,state:FSMContext):
  link=(m.text or "").strip()
  data=await state.get_data()
@@ -555,7 +555,7 @@ async def provider_extra_input(m:Message,state:FSMContext):
  q=int(data["quantity"])
  total=(Decimal(v.price_per_1000).quantize(Decimal("0.01")) if v.pricing_type=="fixed" else (Decimal(q)*Decimal(v.price_per_1000)/Decimal(1000)).quantize(Decimal("0.01")))
  display=value if isinstance(value,str) else " | ".join(value.values())
- await m.answer(f" <b>Confirm Your Order</b>\n━━━━━━━━━━━━━━━━━━━━\n Service: <b>{v.name}</b>\n Quantity: <b>{q}</b>\n Target: <code>{data['target']}</code>\n Extra: <code>{html.escape(display[:1200])}</code>\n Total Cost: <b>{total:.2f} BDT</b>\n\nConfirm করলে ব্যালেন্স থেকে টাকা কেটে Provider-এ অর্ডার পাঠানো হবে।",parse_mode="HTML",reply_markup=inline([[(" Confirm Order","order:confirm"),(" Cancel","order:cancel")]]))
+ await m.answer(f" <b>Confirm Your Order</b>\n━━━━━━━━━━━━━━━━━━━━\n Service: <b>{v.name}</b>\n Quantity: <b>{q}</b>\n Target: <code>{data['target']}</code>\n Extra: <code>{html.escape(display[:1200])}</code>\n Total Cost: <b>{total:.2f} BDT</b>\n\nConfirm করলে ব্যালেন্স থেকে টাকা কেটে Provider-এ অর্ডার পাঠানো হবে।",parse_mode="HTML",reply_markup=inline([[("⬅️ Back","order:back"),(" Confirm Order","order:confirm"),(" Cancel","order:cancel")]]))
 async def order_confirm(c:CallbackQuery,state:FSMContext):
  data=await state.get_data()
  if not all(k in data for k in ("service_id","quantity","target")):
