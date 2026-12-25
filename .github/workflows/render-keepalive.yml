@@ -1,0 +1,24 @@
+name: Silent Render Keepalive
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: render-health-ping
+  cancel-in-progress: true
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - name: Ping bot health endpoint
+        run: |
+          curl --fail --silent --show-error --max-time 30 --retry 2 --retry-delay 2 \
+            "https://sm-smm-booster-bot-mnyl.onrender.com/health" \
+            --output /dev/null
