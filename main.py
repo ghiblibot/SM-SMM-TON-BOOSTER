@@ -315,9 +315,12 @@ def order_keyboard(option_rows,admin=False):
  return ReplyKeyboardMarkup(keyboard=styled_reply_rows(option_rows),resize_keyboard=True)
 def order_back_keyboard():
  return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="⬅️ BACK",style="primary")]],resize_keyboard=True)
+def normalize_button_text(value):
+ text=(value or "").strip()
+ while text.startswith("📌 "): text=text[2:].strip()
+ return text
 async def handle_order_menu(m:Message,state:FSMContext):
- choice=(m.text or "").strip()
- if choice.startswith("📌 "): choice=choice[2:].strip()
+ choice=normalize_button_text(m.text)
  if choice=="⬅️ MAIN MENU":
   await state.clear(); await m.answer("Main Menu",reply_markup=keyboard(m.from_user.id in ADMINS)); return True
  routes={"💸 MONEY":account,"💰 DEPOSIT":None,"🎧 SUPPORT":support,"🔔 PRICE & INFO":price_info,"🧬 REFER & EARN":None,"📦 MY ORDER":orders,"📜 HISTORY":history,"Admin Panel":admin}
@@ -407,8 +410,7 @@ async def services(m:Message,state:FSMContext):
  await m.answer(" NEW ORDER\\nনিচের মেনু থেকে ক্যাটাগরি নির্বাচন করুন।",reply_markup=order_keyboard([[KeyboardButton(text=c.name)] for c in cats]+[[KeyboardButton(text="⬅️ MAIN MENU")]],m.from_user.id in ADMINS))
 async def order_category_text(m:Message,state:FSMContext):
  if await handle_order_menu(m,state): return
- name=(m.text or "").strip()
- if name.startswith("📌 "): name=name[2:].strip()
+ name=normalize_button_text(m.text)
  async with Session() as s:
   cat=await s.scalar(select(Category).where(Category.name==name,Category.active.is_(True),Category.kind!="topup"))
   if not cat: return await m.answer("সঠিক ক্যাটাগরি নির্বাচন করুন।")
@@ -419,8 +421,7 @@ async def order_category_text(m:Message,state:FSMContext):
  await m.answer(f" {cat.name}\\nনিচ থেকে সার্ভিস নির্বাচন করুন।",reply_markup=order_keyboard([[KeyboardButton(text=v.name)] for v in items]+[[KeyboardButton(text="⬅️ BACK TO CATEGORIES")]],m.from_user.id in ADMINS))
 async def order_service_text(m:Message,state:FSMContext):
  if await handle_order_menu(m,state): return
- name=(m.text or "").strip()
- if name.startswith("📌 "): name=name[2:].strip()
+ name=normalize_button_text(m.text)
  data=await state.get_data()
  if name=="⬅️ BACK TO CATEGORIES":
   await state.clear(); return await services(m,state)
@@ -454,7 +455,7 @@ async def price_info(m:Message):
  if not lines:
   return await m.answer("ℹ এখনো কোনো active SMM category বা service-এর Price Info নেই।")
  await m.answer(" <b>PRICE & INFO</b>\n━━━━━━━━━━━━━━━━━━━━\n" + "\n".join(lines) + "━━━━━━━━━━━━━━━━━━━━\n সর্বশেষ আপডেটেড দাম ও সার্ভিসের তথ্য এখানে দেখানো হচ্ছে।",parse_mode="HTML")
-async def category(c:CallbackQuery):
+async def category(c:CallbackQuery,state:FSMContext):
  if c.data.startswith("group:"):
   kind=c.data.split(":",1)[1]
   async with Session() as s: cats=(await s.scalars(select(Category).where(Category.active.is_(True),Category.kind==kind).order_by(Category.id))).all()
@@ -465,6 +466,8 @@ async def category(c:CallbackQuery):
  async with Session() as s:
   cat=await s.get(Category,cid); rows=(await s.scalars(select(Service).where(Service.category_id==cid,Service.active.is_(True)).order_by(Service.id))).all()
  if not cat or not cat.active: await c.answer("Unavailable",show_alert=True); return
+ await state.update_data(order_category_id=cid)
+ await state.set_state(Steps.order_service)
  if not rows: await c.message.answer("No active services in this category.")
  else: await c.message.answer(f"{cat.name}: choose a service",reply_markup=inline([[(f"{v.name} · {v.price_per_1000}/1000",f"svc:{v.id}")] for v in rows]))
  await c.answer()
@@ -477,14 +480,15 @@ async def choose_service(c:CallbackQuery,state:FSMContext):
   await state.update_data(quantity=1,estimated_total=str(Decimal(v.price_per_1000).quantize(Decimal("0.01"))))
   await state.set_state(Steps.target)
   prompt="আপনার Target Link দিন।" if v.provider_service_id else "আপনার Free Fire Player UID দিন।"
-  await c.message.answer(f" <b>{v.name}</b>\n Price: <b>{Decimal(v.price_per_1000):.2f} BDT</b>\n\n{prompt}",parse_mode="HTML")
+  await c.message.answer(f" <b>{v.name}</b>\n Price: <b>{Decimal(v.price_per_1000):.2f} BDT</b>\n\n{prompt}",parse_mode="HTML",reply_markup=order_back_keyboard())
  else:
   await state.set_state(Steps.qty)
-  await c.message.answer(f" <b>Enter Quantity</b>\n\n Service: <b>{v.name}</b>\n Rate: <b>{Decimal(v.price_per_1000):.2f} BDT / 1K</b>\n Minimum: <b>{v.min_quantity}</b>\n Maximum: <b>{v.max_quantity}</b>\n\nশুধু quantity number লিখুন।",parse_mode="HTML")
+  await c.message.answer(f" <b>Enter Quantity</b>\n\n Service: <b>{v.name}</b>\n Rate: <b>{Decimal(v.price_per_1000):.2f} BDT / 1K</b>\n Minimum: <b>{v.min_quantity}</b>\n Maximum: <b>{v.max_quantity}</b>\n\nশুধু quantity number লিখুন।",parse_mode="HTML",reply_markup=order_back_keyboard())
  await c.answer()
 async def quantity(m:Message,state:FSMContext):
  data=await state.get_data()
- if (m.text or "").strip() in ("⬅️ BACK","⬅ BACK TO CATEGORIES"):
+ raw=normalize_button_text(m.text)
+ if raw in ("⬅️ BACK","⬅ BACK TO CATEGORIES"):
   cid=data.get("order_category_id")
   async with Session() as s: items=(await s.scalars(select(Service).where(Service.category_id==cid,Service.active.is_(True)).order_by(Service.id))).all()
   await state.set_state(Steps.order_service)
@@ -492,7 +496,7 @@ async def quantity(m:Message,state:FSMContext):
  async with Session() as s: v=await s.get(Service,data.get("service_id"))
  if not v or not v.active:
   await state.clear(); return await m.answer("এই সার্ভিসটি এখন unavailable।",reply_markup=keyboard(m.from_user.id in ADMINS))
- raw=(m.text or "").strip()
+ raw=normalize_button_text(m.text)
  if not raw.isascii() or not raw.isdigit():
   return await m.answer(" <b>Invalid Quantity</b>\nQuantity শুধু সংখ্যা দিয়ে লিখুন। উদাহরণ:\n<code>1000</code>",parse_mode="HTML")
  q=int(raw)
@@ -506,7 +510,7 @@ async def quantity(m:Message,state:FSMContext):
  else:
   await m.answer(f" <b>Submit Target Link</b>\n\n Quantity: <b>{q}</b>\n Order Cost: <b>{total:.2f} BDT</b>\n\nএখন post/profile/video-এর সম্পূর্ণ public link পাঠান।\nExample:\n<code>https://t.me/example/123</code>",parse_mode="HTML",reply_markup=order_back_keyboard())
 async def target(m:Message,state:FSMContext):
- link=(m.text or "").strip()
+ link=normalize_button_text(m.text)
  data=await state.get_data()
  if link=="⬅️ BACK":
   async with Session() as s: v=await s.get(Service,data.get("service_id"))
@@ -570,7 +574,7 @@ async def target(m:Message,state:FSMContext):
 async def provider_extra_input(m:Message,state:FSMContext):
  data=await state.get_data()
  key=data.get("provider_extra_key")
- value=(m.text or "").strip()
+ value=normalize_button_text(m.text)
  if value=="⬅️ BACK":
   await state.set_state(Steps.target)
   return await m.answer("আগের Target Link আবার পাঠান।",reply_markup=order_back_keyboard())
@@ -658,6 +662,7 @@ async def order_confirm(c:CallbackQuery,state:FSMContext):
   await c.message.edit_text(" Provider order failed. আপনার টাকা Balance-এ ফেরত দেওয়া হয়েছে।\nকারণ: "+str(e)[:250],reply_markup=keyboard(c.from_user.id in ADMINS))
   await c.answer("Provider rejected order",show_alert=True)
 async def order_back(c:CallbackQuery,state:FSMContext):
+ await c.answer()
  data=await state.get_data()
  if data.get("provider_extra_key"):
   await state.set_state(Steps.provider_extra)
@@ -666,8 +671,7 @@ async def order_back(c:CallbackQuery,state:FSMContext):
   await c.message.edit_text(prompts.get(key,"আগের তথ্য আবার পাঠান।"),reply_markup=order_back_keyboard())
  else:
   await state.set_state(Steps.target)
-  await c.message.edit_text("আগের Target Link / UID আবার পাঠান।")
- await c.answer()
+  await c.message.edit_text("আগের Target Link / UID আবার পাঠান।",reply_markup=order_back_keyboard())
 async def order_cancel(c:CallbackQuery,state:FSMContext):
  await state.clear(); await c.message.edit_text(" Order cancelled. কোনো টাকা কাটা হয়নি।"); await c.answer()
 
