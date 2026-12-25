@@ -235,10 +235,23 @@ async def sync_all_provider_catalogs():
    results.append((name,0,0,str(e)[:200]))
    log.warning("%s catalog refresh failed: %s",name,str(e)[:200])
  return results
+async def startup_provider_sync():
+ try:
+  await configure_smmrx_from_env()
+ except Exception as e:
+  log.warning("SMMRX environment configuration failed: %s",str(e)[:160])
+ try:
+  await configure_smmzom_from_env()
+ except Exception as e:
+  log.warning("Smmzom environment configuration failed: %s",str(e)[:160])
+ initial_sync=await sync_all_provider_catalogs()
+ for provider_name,count,cats,error in initial_sync:
+  if error: log.warning("Initial %s catalog sync failed: %s",provider_name,error)
+  else: log.info("Initial %s catalog sync: %s services in %s categories",provider_name,count,cats)
 async def provider_catalog_poller():
  while True:
   try:
-   await asyncio.sleep(60)
+   await asyncio.sleep(900)
    await sync_all_provider_catalogs()
   except Exception as e: log.warning("Provider catalog refresh loop failed: %s",str(e)[:200])
 def clean_emoji(value):
@@ -1368,18 +1381,6 @@ async def main():
   await c.execute(text("ALTER TABLE services ADD COLUMN IF NOT EXISTS provider_type VARCHAR(80) NOT NULL DEFAULT 'Default'"))
   await c.execute(text("ALTER TABLE services ADD COLUMN IF NOT EXISTS provider_server_id INTEGER REFERENCES provider_servers(id)"))
   await c.execute(text("ALTER TABLE orders ADD COLUMN IF NOT EXISTS provider_order_id VARCHAR(80)"))
- try:
-  await configure_smmrx_from_env()
- except Exception as e:
-  log.warning("SMMRX environment configuration failed: %s",str(e)[:160])
- try:
-  await configure_smmzom_from_env()
- except Exception as e:
-  log.warning("Smmzom environment configuration failed: %s",str(e)[:160])
- initial_sync=await sync_all_provider_catalogs()
- for provider_name,count,cats,error in initial_sync:
-  if error: log.warning("Initial %s catalog sync failed: %s",provider_name,error)
-  else: log.info("Initial %s catalog sync: %s services in %s categories",provider_name,count,cats)
  if not TOKEN:
   log.warning("BOT_TOKEN not set. Waiting for token to be added in Render Environment.")
   while not os.getenv("BOT_TOKEN","").strip(): await asyncio.sleep(30)
@@ -1450,6 +1451,7 @@ async def main():
  status_task=asyncio.create_task(provider_status_poller(bot),name="provider-status-poller")
  catalog_task=asyncio.create_task(provider_catalog_poller(),name="provider-catalog-poller")
  crypto_task=asyncio.create_task(crypto_deposit_poller(bot),name="usdt-bep20-verifier")
+ startup_provider_task=None
  try:
   # Wait until FastAPI is ready before Telegram starts delivering updates.
   while not server.started and not web_task.done():
@@ -1465,13 +1467,18 @@ async def main():
    drop_pending_updates=False,
   )
   log.info("Telegram webhook active for @%s at %s", (await bot.get_me()).username, webhook_url)
+  startup_provider_task=asyncio.create_task(startup_provider_sync(),name="startup-provider-sync")
   await web_task
  finally:
   status_task.cancel()
   catalog_task.cancel()
   crypto_task.cancel()
+  tasks=[status_task,catalog_task,crypto_task]
+  if startup_provider_task is not None:
+   startup_provider_task.cancel()
+   tasks.append(startup_provider_task)
   server.should_exit=True
-  await asyncio.gather(status_task,catalog_task,crypto_task,return_exceptions=True)
+  await asyncio.gather(*tasks,return_exceptions=True)
   if not web_task.done():
    await web_task
   await bot.session.close(); await engine.dispose()
