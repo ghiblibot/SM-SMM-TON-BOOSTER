@@ -1,4 +1,4 @@
-import asyncio, logging, os, secrets, re, unicodedata, json, urllib.request, urllib.parse, urllib.error
+import asyncio, logging, os, secrets, re, unicodedata, json, html, urllib.request, urllib.parse, urllib.error
 from decimal import Decimal, InvalidOperation
 from datetime import datetime, timezone
 from urllib.parse import urlparse
@@ -527,7 +527,7 @@ async def provider_extra_input(m:Message,state:FSMContext):
  q=int(data["quantity"])
  total=(Decimal(v.price_per_1000).quantize(Decimal("0.01")) if v.pricing_type=="fixed" else (Decimal(q)*Decimal(v.price_per_1000)/Decimal(1000)).quantize(Decimal("0.01")))
  display=value if isinstance(value,str) else " | ".join(value.values())
- await m.answer(f" <b>Confirm Your Order</b>\n━━━━━━━━━━━━━━━━━━━━\n Service: <b>{v.name}</b>\n Quantity: <b>{q}</b>\n Target: <code>{data['target']}</code>\n Extra: <code>{display[:1200]}</code>\n Total Cost: <b>{total:.2f} BDT</b>\n\nConfirm করলে ব্যালেন্স থেকে টাকা কেটে Provider-এ অর্ডার পাঠানো হবে।",parse_mode="HTML",reply_markup=inline([[(" Confirm Order","order:confirm"),(" Cancel","order:cancel")]]))
+ await m.answer(f" <b>Confirm Your Order</b>\n━━━━━━━━━━━━━━━━━━━━\n Service: <b>{v.name}</b>\n Quantity: <b>{q}</b>\n Target: <code>{data['target']}</code>\n Extra: <code>{html.escape(display[:1200])}</code>\n Total Cost: <b>{total:.2f} BDT</b>\n\nConfirm করলে ব্যালেন্স থেকে টাকা কেটে Provider-এ অর্ডার পাঠানো হবে।",parse_mode="HTML",reply_markup=inline([[(" Confirm Order","order:confirm"),(" Cancel","order:cancel")]]))
 async def order_confirm(c:CallbackQuery,state:FSMContext):
  data=await state.get_data()
  if not all(k in data for k in ("service_id","quantity","target")):
@@ -562,7 +562,9 @@ async def order_confirm(c:CallbackQuery,state:FSMContext):
    if not isinstance(extra_value,dict): raise RuntimeError("Subscription details missing")
    provider_params.update(extra_value)
   else:
-   provider_params.update({"link":data["target"],"quantity":str(q)})
+   provider_params["link"]=data["target"]
+   if extra_key not in ("comments","usernames"):
+    provider_params["quantity"]=str(q)
    if extra_key and extra_value is not None: provider_params[extra_key]=str(extra_value)
   result=await provider_request(server.api_url,server.api_key,provider_params)
   if not isinstance(result,dict) or not result.get("order"):
