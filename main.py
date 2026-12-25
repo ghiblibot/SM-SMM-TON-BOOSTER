@@ -462,7 +462,9 @@ async def target(m:Message,state:FSMContext):
   await state.set_state(Steps.qty)
   return await m.answer(f" <b>{v.name}</b>\n Rate: <b>{Decimal(v.price_per_1000):.2f} BDT / 1K</b>\n Minimum: <b>{v.min_quantity}</b>\n Maximum: <b>{v.max_quantity}</b>\n\nQuantity লিখুন।",parse_mode="HTML",reply_markup=order_back_keyboard())
  async with Session() as s: v=await s.get(Service,data.get("service_id"))
- if v and v.pricing_type=="fixed":
+ if v and (v.provider_type or "").strip().lower() in ("subscription","subscriptions"):
+  valid=bool(link) and len(link)<=1000 and " " not in link
+ elif v and v.pricing_type=="fixed":
   if not link.isdigit() or not 6<=len(link)<=15: return await m.answer(" সঠিক Free Fire Player UID দিন (৬–১৫ সংখ্যার)।")
  else:
   try:
@@ -480,7 +482,49 @@ async def target(m:Message,state:FSMContext):
   await state.clear(); return await m.answer("Service unavailable. আবার NEW ORDER থেকে শুরু করুন।",reply_markup=keyboard(m.from_user.id in ADMINS))
  q=int(data["quantity"]); total=(Decimal(v.price_per_1000).quantize(Decimal("0.01")) if v.pricing_type=="fixed" else (Decimal(q)*Decimal(v.price_per_1000)/Decimal(1000)).quantize(Decimal("0.01")))
  await state.update_data(target=link,estimated_total=str(total))
+ ptype=(v.provider_type or "Default").strip().lower()
+ extra_specs={
+  "custom comments":("comments","আপনার comments-গুলো আলাদা লাইনে পাঠান।"),
+  "comments":("comments","আপনার comments-গুলো আলাদা লাইনে পাঠান।"),
+  "keywords":("keywords","Keywords আলাদা লাইনে পাঠান।"),
+  "usernames":("usernames","Usernames আলাদা লাইনে পাঠান।"),
+  "hashtag":("hashtag","Hashtag পাঠান (যেমন #example)।"),
+  "username":("username","Source username বা profile URL পাঠান।"),
+  "media":("media","Media URL পাঠান।"),
+  "poll":("answer_number","Poll-এর answer number পাঠান।")
+ }
+ if ptype in ("subscription","subscriptions"):
+  await state.update_data(provider_extra_key="subscription")
+  await state.set_state(Steps.provider_extra)
+  return await m.answer("Subscription details এই format-এ পাঠান:\nusername | min | max | delay\nExample: example_user | 10 | 100 | 0")
+ if ptype in extra_specs:
+  key,prompt=extra_specs[ptype]
+  await state.update_data(provider_extra_key=key)
+  await state.set_state(Steps.provider_extra)
+  return await m.answer(prompt)
  await m.answer(f" <b>Confirm Your Order</b>\n━━━━━━━━━━━━━━━━━━━━\n Service: <b>{v.name}</b>\n"+(f" Quantity: <b>{q}</b>\n" if v.pricing_type!="fixed" else "")+f" Player UID / Target: <code>{link}</code>\n Total Cost: <b>{total:.2f} BDT</b>\n\nConfirm করলে ব্যালেন্স থেকে টাকা কেটে Admin Pending হবে।",parse_mode="HTML",reply_markup=inline([[(" Confirm Order","order:confirm"),(" Cancel","order:cancel")]]))
+async def provider_extra_input(m:Message,state:FSMContext):
+ data=await state.get_data()
+ key=data.get("provider_extra_key")
+ value=(m.text or "").strip()
+ if not value: return await m.answer("তথ্য খালি রাখা যাবে না। আবার পাঠান।")
+ if key=="subscription":
+  parts=[x.strip() for x in value.split("|")]
+  if len(parts)!=4 or not parts[0] or not all(x.isdigit() for x in parts[1:]):
+   return await m.answer("Format: username | min | max | delay")
+  mn,mx,delay=map(int,parts[1:])
+  if mn<1 or mx<mn or mx>10000000 or delay not in (0,5,10,15,30,60,90,120,150,180,210,240,270,300,360,420,480,540,600):
+   return await m.answer("Min/max/delay সঠিক নয়। Delay: 0, 5, 10 ... 600 minutes.")
+  value={"username":parts[0],"min":str(mn),"max":str(mx),"delay":str(delay)}
+ await state.update_data(provider_extra_value=value)
+ data=await state.get_data()
+ async with Session() as s: v=await s.get(Service,int(data["service_id"]))
+ if not v or not v.active:
+  await state.clear(); return await m.answer("Service unavailable. আবার NEW ORDER থেকে শুরু করুন।",reply_markup=keyboard(m.from_user.id in ADMINS))
+ q=int(data["quantity"])
+ total=(Decimal(v.price_per_1000).quantize(Decimal("0.01")) if v.pricing_type=="fixed" else (Decimal(q)*Decimal(v.price_per_1000)/Decimal(1000)).quantize(Decimal("0.01")))
+ display=value if isinstance(value,str) else " | ".join(value.values())
+ await m.answer(f" <b>Confirm Your Order</b>\n━━━━━━━━━━━━━━━━━━━━\n Service: <b>{v.name}</b>\n Quantity: <b>{q}</b>\n Target: <code>{data['target']}</code>\n Extra: <code>{display[:1200]}</code>\n Total Cost: <b>{total:.2f} BDT</b>\n\nConfirm করলে ব্যালেন্স থেকে টাকা কেটে Provider-এ অর্ডার পাঠানো হবে।",parse_mode="HTML",reply_markup=inline([[(" Confirm Order","order:confirm"),(" Cancel","order:cancel")]]))
 async def order_confirm(c:CallbackQuery,state:FSMContext):
  data=await state.get_data()
  if not all(k in data for k in ("service_id","quantity","target")):
@@ -502,14 +546,22 @@ async def order_confirm(c:CallbackQuery,state:FSMContext):
   u.balance=Decimal(u.balance)-total
   row=Order(user_id=c.from_user.id,service_id=v.id,quantity=q,total=total,target=data["target"],status="submitting")
   s.add(row); await s.commit(); await s.refresh(row)
-  oid=row.id; bal=u.balance; service_name=v.name; provider_id=v.provider_service_id
+  oid=row.id; bal=u.balance; service_name=v.name; provider_id=v.provider_service_id; provider_type=(v.provider_type or "Default").strip().lower()
  await state.clear()
  # Acknowledge the Telegram callback immediately; provider work continues after the user sees Pending.
  try: await c.answer("Order received — processing…")
  except Exception: pass
  await c.message.edit_text(f"⏳ <b>YOUR ORDER IS PENDING</b>\\n━━━━━━━━━━━━━━━━━━━━\\n Service: <b>{service_name}</b>\\n Quantity: <b>{q}</b>\\n Paid: <b>{total:.2f} BDT</b>\\n Status: <b>Pending</b>\\n\\nআপনার অর্ডার Provider-এ পাঠানো হচ্ছে…",parse_mode="HTML")
  try:
-  result=await provider_request(server.api_url,server.api_key,{"action":"add","service":provider_id,"link":data["target"],"quantity":str(q)})
+  provider_params={"action":"add","service":provider_id}
+  extra_key=data.get("provider_extra_key"); extra_value=data.get("provider_extra_value")
+  if provider_type in ("subscription","subscriptions"):
+   if not isinstance(extra_value,dict): raise RuntimeError("Subscription details missing")
+   provider_params.update(extra_value)
+  else:
+   provider_params.update({"link":data["target"],"quantity":str(q)})
+   if extra_key and extra_value is not None: provider_params[extra_key]=str(extra_value)
+  result=await provider_request(server.api_url,server.api_key,provider_params)
   if not isinstance(result,dict) or not result.get("order"):
    raise RuntimeError(str(result.get("error","Provider order was not accepted")) if isinstance(result,dict) else "Invalid provider response")
   external_id=str(result["order"])
@@ -1186,7 +1238,7 @@ async def main():
  dp.message.register(orders,F.text.in_({"My Order"," MY ORDER","📦 MY ORDER"})); dp.message.register(price_info,F.text.in_({" PRICE & INFO","🔔 PRICE & INFO"})); dp.message.register(admin,F.text.in_({"Admin Panel","📌 Admin Panel"}))
  dp.callback_query.register(category,F.data.startswith("cat:") | F.data.startswith("group:")); dp.callback_query.register(choose_service,F.data.startswith("svc:"))
  dp.callback_query.register(admin_action,F.data.startswith("adm:")); dp.callback_query.register(select_service_category,F.data.startswith("svcaddcat:")); dp.callback_query.register(deposit_review,F.data.startswith("dapprove:") | F.data.startswith("dreject:")); dp.callback_query.register(order_confirm,F.data=="order:confirm"); dp.callback_query.register(order_cancel,F.data=="order:cancel"); dp.callback_query.register(order_status_action,F.data.startswith("orderstatus:")); dp.callback_query.register(history_page,F.data.startswith("history:"))
- dp.message.register(quantity,Steps.qty); dp.message.register(target,Steps.target); dp.message.register(deposit_amount,Steps.deposit)
+ dp.message.register(quantity,Steps.qty); dp.message.register(target,Steps.target); dp.message.register(provider_extra_input,Steps.provider_extra); dp.message.register(deposit_amount,Steps.deposit)
  dp.message.register(add_category,Steps.category); dp.message.register(add_provider_server,Steps.add_server); dp.message.register(provider_url_input,Steps.provider_url); dp.message.register(provider_key_input,Steps.provider_key); dp.message.register(provider_markup_input,Steps.provider_markup); dp.message.register(referral_percent_input,Steps.referral_percent); dp.message.register(service_name,Steps.service_name); dp.message.register(service_price,Steps.service_price); dp.message.register(edit_service_name,Steps.edit_service_name); dp.message.register(edit_service_price,Steps.edit_service_price); dp.message.register(add_service,Steps.service); dp.message.register(delete_category,Steps.deletecat); dp.message.register(set_min_deposit,Steps.min_deposit); dp.message.register(add_payment_method,Steps.payment_method); dp.message.register(set_payment_number,Steps.payment_number)
  import uvicorn
  from fastapi import Request, HTTPException
