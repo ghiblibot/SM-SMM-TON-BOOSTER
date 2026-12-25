@@ -488,8 +488,11 @@ async def target(m:Message,state:FSMContext):
   "comments":("comments","আপনার comments-গুলো আলাদা লাইনে পাঠান।"),
   "keywords":("keywords","Keywords আলাদা লাইনে পাঠান।"),
   "usernames":("usernames","Usernames আলাদা লাইনে পাঠান।"),
+  "mentions hashtag":("hashtag","Hashtag পাঠান (যেমন #example)।"),
   "hashtag":("hashtag","Hashtag পাঠান (যেমন #example)।"),
+  "mentions user followers":("username","Source username বা profile URL পাঠান।"),
   "username":("username","Source username বা profile URL পাঠান।"),
+  "mentions media likers":("media","Media URL পাঠান।"),
   "media":("media","Media URL পাঠান।"),
   "poll":("answer_number","Poll-এর answer number পাঠান।")
  }
@@ -780,7 +783,7 @@ async def admin_action(c:CallbackQuery,state:FSMContext):
    lines=["Provider catalog sync result:"]
    for name,count,cats,error in results:
     lines.append(f"{name}: "+(f"{count} services / {cats} categories" if not error else "FAILED — "+error))
-   await c.message.answer("\\n".join(lines))
+   await c.message.answer("\n".join(lines))
  elif a=="markup": await state.set_state(Steps.provider_markup); await c.message.answer("প্রতি 1K-তে অতিরিক্ত BDT লিখুন। Default 2")
  elif a=="addserver": await state.set_state(Steps.add_server); await c.message.answer("নতুন Server name লিখুন।")
  elif a=="servers":
