@@ -216,7 +216,7 @@ async def sync_provider_catalog(provider_name):
    package_type=service_type.strip().lower()=="package" and not is_smmzom
    if is_smmzom:
     # Customer price per 1K: website rate + tiered BDT margin.
-    markup=Decimal("2") if rate<=Decimal("20") else Decimal("5")
+    markup=Decimal("0") if rate<Decimal("3") else (Decimal("2") if rate<=Decimal("20") else Decimal("5"))
    else:
     markup=provider_markup
    price=(rate*usd_bdt+markup).quantize(Decimal("0.0001"))
