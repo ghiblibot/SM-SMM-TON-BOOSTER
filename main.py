@@ -400,7 +400,7 @@ async def order_service_text(m:Message,state:FSMContext):
   await m.answer(f" {v.name}\\n Price: {Decimal(v.price_per_1000):.2f} BDT\\nআপনার Free Fire Player UID দিন।",reply_markup=keyboard(m.from_user.id in ADMINS))
  else:
   await state.set_state(Steps.qty)
-  await m.answer(f" {v.name}\\n Rate: {Decimal(v.price_per_1000):.2f} BDT / 1K\\n Minimum: {v.min_quantity}\\n Maximum: {v.max_quantity}\\nQuantity লিখুন।",reply_markup=order_back_keyboard() if is_telegram else keyboard(m.from_user.id in ADMINS))
+  await m.answer(f" {v.name}\\n Rate: {Decimal(v.price_per_1000):.2f} BDT / 1K\\n Minimum: {v.min_quantity}\\n Maximum: {v.max_quantity}\\nQuantity লিখুন।",reply_markup=order_back_keyboard())
 async def price_info(m:Message):
  async with Session() as s:
   cats=(await s.scalars(select(Category).where(Category.active.is_(True),Category.kind!="topup").order_by(Category.id))).all()
@@ -448,11 +448,11 @@ async def choose_service(c:CallbackQuery,state:FSMContext):
  await c.answer()
 async def quantity(m:Message,state:FSMContext):
  data=await state.get_data()
- if (m.text or "").strip()=="⬅️ BACK":
+ if (m.text or "").strip() in ("⬅️ BACK","⬅ BACK TO CATEGORIES"):
   cid=data.get("order_category_id")
   async with Session() as s: items=(await s.scalars(select(Service).where(Service.category_id==cid,Service.active.is_(True)).order_by(Service.id))).all()
   await state.set_state(Steps.order_service)
-  return await m.answer("সার্ভিস নির্বাচন করুন:",reply_markup=order_keyboard([[KeyboardButton(text=v.name)] for v in items]+[[KeyboardButton(text="⬅ BACK TO CATEGORIES")]]))
+  return await m.answer("সার্ভিস নির্বাচন করুন:",reply_markup=order_keyboard([[KeyboardButton(text=v.name)] for v in items]+[[KeyboardButton(text="⬅️ BACK TO CATEGORIES")]]))
  async with Session() as s: v=await s.get(Service,data.get("service_id"))
  if not v or not v.active:
   await state.clear(); return await m.answer("এই সার্ভিসটি এখন unavailable।",reply_markup=keyboard(m.from_user.id in ADMINS))
@@ -472,10 +472,14 @@ async def quantity(m:Message,state:FSMContext):
 async def target(m:Message,state:FSMContext):
  link=(m.text or "").strip()
  data=await state.get_data()
- if link=="⬅️ BACK" and data.get("is_telegram_service"):
+ if link=="⬅️ BACK":
   async with Session() as s: v=await s.get(Service,data.get("service_id"))
   if not v or not v.active:
    await state.clear(); return await m.answer("Service unavailable.",reply_markup=keyboard(m.from_user.id in ADMINS))
+  if v.pricing_type=="fixed":
+   async with Session() as s: items=(await s.scalars(select(Service).where(Service.category_id==data.get("order_category_id"),Service.active.is_(True)).order_by(Service.id))).all()
+   await state.set_state(Steps.order_service)
+   return await m.answer("সার্ভিস নির্বাচন করুন:",reply_markup=order_keyboard([[KeyboardButton(text=x.name)] for x in items]+[[KeyboardButton(text="⬅️ BACK TO CATEGORIES")]]))
   await state.set_state(Steps.qty)
   return await m.answer(f" <b>{v.name}</b>\n Rate: <b>{Decimal(v.price_per_1000):.2f} BDT / 1K</b>\n Minimum: <b>{v.min_quantity}</b>\n Maximum: <b>{v.max_quantity}</b>\n\nQuantity লিখুন।",parse_mode="HTML",reply_markup=order_back_keyboard())
  async with Session() as s: v=await s.get(Service,data.get("service_id"))
@@ -520,17 +524,20 @@ async def target(m:Message,state:FSMContext):
  if ptype in ("subscription","subscriptions"):
   await state.update_data(provider_extra_key="subscription")
   await state.set_state(Steps.provider_extra)
-  return await m.answer("Subscription details এই format-এ পাঠান:\nusername | min | max | delay\nExample: example_user | 10 | 100 | 0")
+  return await m.answer("Subscription details এই format-এ পাঠান:\nusername | min | max | delay\nExample: example_user | 10 | 100 | 0",reply_markup=order_back_keyboard())
  if ptype in extra_specs:
   key,prompt=extra_specs[ptype]
   await state.update_data(provider_extra_key=key)
   await state.set_state(Steps.provider_extra)
-  return await m.answer(prompt)
- await m.answer(f" <b>Confirm Your Order</b>\n━━━━━━━━━━━━━━━━━━━━\n Service: <b>{v.name}</b>\n"+(f" Quantity: <b>{q}</b>\n" if v.pricing_type!="fixed" else "")+f" Player UID / Target: <code>{link}</code>\n Total Cost: <b>{total:.2f} BDT</b>\n\nConfirm করলে ব্যালেন্স থেকে টাকা কেটে Admin Pending হবে।",parse_mode="HTML",reply_markup=inline([[(" Confirm Order","order:confirm"),(" Cancel","order:cancel")]]))
+  return await m.answer(prompt,reply_markup=order_back_keyboard())
+ await m.answer(f" <b>Confirm Your Order</b>\n━━━━━━━━━━━━━━━━━━━━\n Service: <b>{v.name}</b>\n"+(f" Quantity: <b>{q}</b>\n" if v.pricing_type!="fixed" else "")+f" Player UID / Target: <code>{link}</code>\n Total Cost: <b>{total:.2f} BDT</b>\n\nConfirm করলে ব্যালেন্স থেকে টাকা কেটে Admin Pending হবে।",parse_mode="HTML",reply_markup=inline([[("⬅️ Back","order:back"),(" Confirm Order","order:confirm"),(" Cancel","order:cancel")]]))
 async def provider_extra_input(m:Message,state:FSMContext):
  data=await state.get_data()
  key=data.get("provider_extra_key")
  value=(m.text or "").strip()
+ if value=="⬅️ BACK":
+  await state.set_state(Steps.target)
+  return await m.answer("আগের Target Link আবার পাঠান।",reply_markup=order_back_keyboard())
  if not value: return await m.answer("তথ্য খালি রাখা যাবে না। আবার পাঠান।")
  if key=="subscription":
   parts=[x.strip() for x in value.split("|")]
@@ -597,6 +604,13 @@ async def order_confirm(c:CallbackQuery,state:FSMContext):
   for aid in ADMINS:
    try: await c.bot.send_message(aid,f"Auto order sent ✓\nLocal Order: #{oid}\nProvider Order: {external_id}\nUser: {c.from_user.id}\nService: {service_name}\nQuantity: {q}\nPaid: {total:.2f} BDT")
    except Exception: pass
+  # Payment Proof channel: send only after provider returns its real order ID.
+  proof_channel=os.getenv("PAYMENT_PROOF_CHANNEL_ID","").strip()
+  if proof_channel:
+   try:
+    await c.bot.send_message(proof_channel,f"✅ ORDER ACCEPTED\n━━━━━━━━━━━━━━━━━━━━\nProvider Order ID: <code>{html.escape(external_id)}</code>\nService: <b>{html.escape(service_name)}</b>\nQuantity: <b>{q}</b>\nPaid: <b>{total:.2f} BDT</b>\nStatus: Processing",parse_mode="HTML")
+   except Exception as notify_error:
+    log.warning("Payment Proof channel notification failed for provider order %s: %s",external_id,str(notify_error)[:160])
   # callback was already acknowledged before the provider request
  except Exception as e:
   async with Session() as s:
@@ -607,6 +621,17 @@ async def order_confirm(c:CallbackQuery,state:FSMContext):
     await s.commit()
   await c.message.edit_text(" Provider order failed. আপনার টাকা Balance-এ ফেরত দেওয়া হয়েছে।\nকারণ: "+str(e)[:250],reply_markup=keyboard(c.from_user.id in ADMINS))
   await c.answer("Provider rejected order",show_alert=True)
+async def order_back(c:CallbackQuery,state:FSMContext):
+ data=await state.get_data()
+ if data.get("provider_extra_key"):
+  await state.set_state(Steps.provider_extra)
+  key=data.get("provider_extra_key")
+  prompts={"comments":"আপনার comments-গুলো আলাদা লাইনে পাঠান।","keywords":"Keywords আলাদা লাইনে পাঠান।","usernames":"Usernames আলাদা লাইনে পাঠান।","hashtag":"Hashtag পাঠান।","username":"Source username বা profile URL পাঠান।","media":"Media URL পাঠান।","answer_number":"Poll-এর answer number পাঠান।","subscription":"username | min | max | delay পাঠান।"}
+  await c.message.edit_text(prompts.get(key,"আগের তথ্য আবার পাঠান।"),reply_markup=order_back_keyboard())
+ else:
+  await state.set_state(Steps.target)
+  await c.message.edit_text("আগের Target Link / UID আবার পাঠান।")
+ await c.answer()
 async def order_cancel(c:CallbackQuery,state:FSMContext):
  await state.clear(); await c.message.edit_text(" Order cancelled. কোনো টাকা কাটা হয়নি।"); await c.answer()
 
@@ -1263,7 +1288,7 @@ async def main():
  dp.message.register(support,F.text.in_({"Support"," SUPPORT","🎧 SUPPORT"})); dp.message.register(refer,F.text.in_({"Refer"," REFER & EARN","🧬 REFER & EARN"}))
  dp.message.register(orders,F.text.in_({"My Order"," MY ORDER","📦 MY ORDER"})); dp.message.register(price_info,F.text.in_({" PRICE & INFO","🔔 PRICE & INFO"})); dp.message.register(admin,F.text.in_({"Admin Panel","📌 Admin Panel"}))
  dp.callback_query.register(category,F.data.startswith("cat:") | F.data.startswith("group:")); dp.callback_query.register(choose_service,F.data.startswith("svc:"))
- dp.callback_query.register(admin_action,F.data.startswith("adm:")); dp.callback_query.register(select_service_category,F.data.startswith("svcaddcat:")); dp.callback_query.register(deposit_review,F.data.startswith("dapprove:") | F.data.startswith("dreject:")); dp.callback_query.register(order_confirm,F.data=="order:confirm"); dp.callback_query.register(order_cancel,F.data=="order:cancel"); dp.callback_query.register(order_status_action,F.data.startswith("orderstatus:")); dp.callback_query.register(history_page,F.data.startswith("history:"))
+ dp.callback_query.register(admin_action,F.data.startswith("adm:")); dp.callback_query.register(select_service_category,F.data.startswith("svcaddcat:")); dp.callback_query.register(deposit_review,F.data.startswith("dapprove:") | F.data.startswith("dreject:")); dp.callback_query.register(order_confirm,F.data=="order:confirm"); dp.callback_query.register(order_back,F.data=="order:back"); dp.callback_query.register(order_cancel,F.data=="order:cancel"); dp.callback_query.register(order_status_action,F.data.startswith("orderstatus:")); dp.callback_query.register(history_page,F.data.startswith("history:"))
  dp.message.register(quantity,Steps.qty); dp.message.register(target,Steps.target); dp.message.register(provider_extra_input,Steps.provider_extra); dp.message.register(deposit_amount,Steps.deposit)
  dp.message.register(add_category,Steps.category); dp.message.register(add_provider_server,Steps.add_server); dp.message.register(provider_url_input,Steps.provider_url); dp.message.register(provider_key_input,Steps.provider_key); dp.message.register(provider_markup_input,Steps.provider_markup); dp.message.register(referral_percent_input,Steps.referral_percent); dp.message.register(service_name,Steps.service_name); dp.message.register(service_price,Steps.service_price); dp.message.register(edit_service_name,Steps.edit_service_name); dp.message.register(edit_service_price,Steps.edit_service_price); dp.message.register(add_service,Steps.service); dp.message.register(delete_category,Steps.deletecat); dp.message.register(set_min_deposit,Steps.min_deposit); dp.message.register(add_payment_method,Steps.payment_method); dp.message.register(set_payment_number,Steps.payment_number)
  import uvicorn
