@@ -360,8 +360,9 @@ async def ensure_user(s,tg,ref=None):
   parent=ref if ref and ref!=tg.id and await s.get(User,ref) else None
   u=User(id=tg.id,balance=Decimal("0"),referred_by=parent); s.add(u); await s.flush()
  return u
-PAYMENT_PROOF_JOIN_LINK="https://t.me/+4-8491YYaqM2ZDk1"
+PAYMENT_PROOF_JOIN_LINK="https://t.me/sm_smm_booster"
 OFFICIAL_JOIN_LINK="https://t.me/sm_smm_booster_official"
+PAYMENT_PROOF_CHANNEL_ID="@sm_smm_booster"
 OFFICIAL_CHANNEL_ID="@sm_smm_booster_official"
 class MandatoryJoinMiddleware(BaseMiddleware):
  async def __call__(self, handler, event, data):
@@ -371,15 +372,8 @@ class MandatoryJoinMiddleware(BaseMiddleware):
   bot=data.get("bot")
   if bot is None:
    return await handler(event,data)
-  private_id=os.getenv("PAYMENT_PROOF_CHANNEL_ID","").strip()
-  if not private_id:
-   if isinstance(event,Message):
-    await event.answer("⚠️ Mandatory channel verification is not configured yet. Admin-এর সাথে যোগাযোগ করুন।")
-   elif isinstance(event,CallbackQuery):
-    await event.answer("Channel verification setup অসম্পূর্ণ।",show_alert=True)
-   return None
   joined=True
-  for channel in (OFFICIAL_CHANNEL_ID,private_id):
+  for channel in (OFFICIAL_CHANNEL_ID,PAYMENT_PROOF_CHANNEL_ID):
    try:
     member=await bot.get_chat_member(channel,user.id)
     if member.status not in ("creator","administrator","member") and not (member.status=="restricted" and getattr(member,"is_member",False)):
@@ -404,10 +398,7 @@ class MandatoryJoinMiddleware(BaseMiddleware):
   return None
 async def check_join(c:CallbackQuery):
  await c.answer("Membership যাচাই হচ্ছে…")
- private_id=os.getenv("PAYMENT_PROOF_CHANNEL_ID","").strip()
- if not private_id:
-  return await c.message.answer("⚠️ Payment Proof channel ID এখনো configure করা হয়নি।")
- for channel in (OFFICIAL_CHANNEL_ID,private_id):
+ for channel in (OFFICIAL_CHANNEL_ID,PAYMENT_PROOF_CHANNEL_ID):
   try:
    member=await c.bot.get_chat_member(channel,c.from_user.id)
    if member.status not in ("creator","administrator","member") and not (member.status=="restricted" and getattr(member,"is_member",False)):
@@ -1334,7 +1325,9 @@ async def main():
   log.warning("BOT_TOKEN not set. Waiting for token to be added in Render Environment.")
   while not os.getenv("BOT_TOKEN","").strip(): await asyncio.sleep(30)
   TOKEN=os.getenv("BOT_TOKEN","").strip()
- bot=Bot(TOKEN); dp=Dispatcher()\n  dp.message.outer_middleware(MandatoryJoinMiddleware())\n  dp.callback_query.outer_middleware(MandatoryJoinMiddleware())
+ bot=Bot(TOKEN); dp=Dispatcher()
+ dp.message.outer_middleware(MandatoryJoinMiddleware())
+ dp.callback_query.outer_middleware(MandatoryJoinMiddleware())
  dp.message.register(start,CommandStart()); dp.message.register(cancel,Command("cancel"))
  dp.message.register(rename_category,Command("renamecat")); dp.message.register(rename_service,Command("renameservice"))
  dp.message.register(set_price,Command("setprice")); dp.message.register(set_min_deposit_command,Command("setmindeposit")); dp.message.register(add_payment_method,Steps.payment_method); dp.message.register(set_payment_number,Steps.payment_number); dp.message.register(toggle_service,Command("toggleservice"))
