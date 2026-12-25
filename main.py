@@ -1,4 +1,4 @@
-import asyncio, logging, os, secrets, re, unicodedata, json, urllib.request, urllib.parse, urllib.error
+import asyncio, logging, os, secrets, re, unicodedata, json, html, urllib.request, urllib.parse, urllib.error
 from decimal import Decimal, InvalidOperation
 from datetime import datetime, timezone
 from urllib.parse import urlparse
@@ -45,6 +45,7 @@ class Service(Base):
  max_quantity:Mapped[int]=mapped_column(Integer,default=100000)
  active:Mapped[bool]=mapped_column(Boolean,default=True)
  provider_service_id:Mapped[str|None]=mapped_column(String(80),nullable=True,index=True)
+ provider_type:Mapped[str]=mapped_column(String(80),default="Default")
  provider_server_id:Mapped[int|None]=mapped_column(ForeignKey("provider_servers.id"),nullable=True)
 class Order(Base):
  __tablename__="orders"
@@ -112,7 +113,7 @@ class TelegramAccount(Base):
  phone_number:Mapped[str]=mapped_column(String(24),unique=True)
  created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now())
 class Steps(StatesGroup):
- qty=State(); target=State(); deposit=State(); category=State(); service=State(); deletecat=State(); min_deposit=State(); payment_method=State(); payment_number=State(); service_name=State(); service_price=State(); edit_service_name=State(); edit_service_price=State(); order_category=State(); order_service=State(); add_server=State(); provider_url=State(); provider_key=State(); provider_markup=State(); referral_percent=State()
+ qty=State(); target=State(); deposit=State(); category=State(); service=State(); deletecat=State(); min_deposit=State(); payment_method=State(); payment_number=State(); service_name=State(); service_price=State(); edit_service_name=State(); edit_service_price=State(); order_category=State(); order_service=State(); add_server=State(); provider_url=State(); provider_key=State(); provider_markup=State(); provider_extra=State(); referral_percent=State()
 engine=None
 Session=None
 async def provider_request(api_url, api_key, params):
@@ -152,57 +153,96 @@ async def get_usd_bdt_rate():
  except Exception as e:
   log.warning("Live USD/BDT rate unavailable; using fallback BDT %s: %s",fallback,str(e)[:160])
   return fallback
-async def provider_catalog_poller():
- while True:
-  try:
-   await asyncio.sleep(60)
-   if await configure_smmrx_from_env():
-    count,cats=await sync_smmrx_catalog()
-    log.info("SMMRX catalog refreshed: %s services in %s categories",count,cats)
-  except Exception as e: log.warning("SMMRX catalog refresh failed: %s",str(e)[:200])
-async def sync_smmrx_catalog():
- async with Session() as s: server=await s.scalar(select(ProviderServer).where(ProviderServer.name=="SMMRX",ProviderServer.active.is_(True)))
- if not server or not server.api_url or not server.api_key: raise RuntimeError("আগে Admin Panel থেকে SMMRX API configure করুন।")
+async def configure_smmzom_from_env():
+ api_url=os.getenv("SMMZOM_API_URL","https://smmzom.com/api/v2").strip()
+ api_key=os.getenv("SMMZOM_API_KEY","").strip()
+ if not api_key: return False
+ result=await provider_request(api_url,api_key,{"action":"balance"})
+ if not isinstance(result,dict) or "balance" not in result:
+  raise RuntimeError("Smmzom API balance verification failed")
+ async with Session() as s:
+  x=await s.scalar(select(ProviderServer).where(ProviderServer.name=="Smmzom"))
+  if x is None:
+   x=ProviderServer(name="Smmzom",api_url=api_url,api_key=api_key,active=True); s.add(x)
+  else:
+   x.api_url=api_url; x.api_key=api_key; x.active=True
+  setting=await s.get(SystemSetting,"provider_markup")
+  if setting is None: s.add(SystemSetting(key="provider_markup",value="2"))
+  await s.commit()
+ return True
+async def sync_provider_catalog(provider_name):
+ async with Session() as s:
+  server=await s.scalar(select(ProviderServer).where(ProviderServer.name==provider_name,ProviderServer.active.is_(True)))
+ if not server or not server.api_url or not server.api_key:
+  raise RuntimeError(provider_name+" API is not configured.")
  data=await provider_request(server.api_url,server.api_key,{"action":"services"})
- if not isinstance(data,list): raise RuntimeError(str(data.get("error","Invalid service list")) if isinstance(data,dict) else "Invalid service list")
+ if not isinstance(data,list):
+  raise RuntimeError(str(data.get("error","Invalid service list")) if isinstance(data,dict) else "Invalid service list")
  rows=[]
  for x in data:
   try:
-   pid=str(x["service"]); name=str(x["name"]).strip()[:160]; cat=str(x.get("category") or "Other Services").strip()[:120]
+   pid=str(x["service"]); name=str(x["name"]).strip()[:160]
+   cat=str(x.get("category") or "Other Services").strip()[:120]
+   service_type=str(x.get("type") or "Default").strip()[:80]
+   # Free Fire/top-up remains manual and is deliberately excluded from provider sync.
+   free_fire_text=(name+" "+cat).lower().replace("_"," ").replace("-"," ")
+   if "free fire" in free_fire_text or "freefire" in free_fire_text:
+    continue
    rate=Decimal(str(x["rate"])); mn=int(x.get("min",1)); mx=int(x.get("max",10000000))
-   if pid and name and rate.is_finite() and rate>=0 and mn>0 and mx>=mn: rows.append((pid,name,cat,rate,mn,mx))
+   if pid and name and rate.is_finite() and rate>=0 and mn>0 and mx>=mn:
+    rows.append((pid,name,cat,service_type,rate,mn,mx))
   except Exception: pass
- if not rows: raise RuntimeError("Valid service পাওয়া যায়নি; আগের catalog রাখা হয়েছে।")
+ if not rows: raise RuntimeError(provider_name+": no valid services returned; existing catalog was preserved.")
+ usd_bdt=await get_usd_bdt_rate()
  async with Session() as s:
   catmap={}
-  for pid,name,cat,rate,mn,mx in rows:
+  for pid,name,cat,service_type,rate,mn,mx in rows:
    if cat not in catmap:
     cr=await s.scalar(select(Category).where(Category.name==cat))
-    if cr is None: cr=Category(name=cat,kind="smm",active=True); s.add(cr); await s.flush()
+    if cr is None:
+     cr=Category(name=cat,kind="smm",active=True); s.add(cr); await s.flush()
     cr.active=True; cr.kind="smm"; catmap[cat]=cr
   incoming={x[0] for x in rows}
   old=(await s.scalars(select(Service).where(Service.provider_server_id==server.id))).all()
   for v in old:
    if v.provider_service_id not in incoming: v.active=False
   setting=await s.get(SystemSetting,"provider_markup")
-  markup=Decimal("2")
-  usd_bdt=await get_usd_bdt_rate()
-  for pid,name,cat,rate,mn,mx in rows:
+  markup=Decimal(setting.value) if setting and setting.value else Decimal("2")
+  for pid,name,cat,service_type,rate,mn,mx in rows:
    v=await s.scalar(select(Service).where(Service.provider_server_id==server.id,Service.provider_service_id==pid))
+   package_type=service_type.strip().lower()=="package"
    price=(rate*usd_bdt+markup).quantize(Decimal("0.0001"))
    if v is None:
-    v=Service(category_id=catmap[cat].id,name=name,price_per_1000=price,pricing_type="per_1000",min_quantity=mn,max_quantity=mx,active=True,provider_service_id=pid,provider_server_id=server.id); s.add(v)
+    v=Service(category_id=catmap[cat].id,name=name,price_per_1000=price,pricing_type="fixed" if package_type else "per_1000",min_quantity=1 if package_type else mn,max_quantity=1 if package_type else mx,active=True,provider_service_id=pid,provider_type=service_type,provider_server_id=server.id)
+    s.add(v)
    else:
-    v.category_id=catmap[cat].id; v.name=name; v.price_per_1000=price; v.min_quantity=mn; v.max_quantity=mx; v.active=True
-  keep={v.id for v in catmap.values()}
-  cats=(await s.scalars(select(Category))).all()
-  for cat in cats:
-   if cat.id not in keep:
-    cat.active=False
-    for v in (await s.scalars(select(Service).where(Service.category_id==cat.id))).all():
-     if v.provider_server_id!=server.id: v.active=False
+    v.category_id=catmap[cat].id; v.name=name; v.provider_type=service_type
+    v.price_per_1000=price; v.pricing_type="fixed" if package_type else "per_1000"
+    v.min_quantity=1 if package_type else mn; v.max_quantity=1 if package_type else mx; v.active=True
   await s.commit()
  return len(rows),len(catmap)
+async def sync_smmrx_catalog():
+ return await sync_provider_catalog("SMMRX")
+async def sync_all_provider_catalogs():
+ results=[]
+ async with Session() as s:
+  servers=(await s.scalars(select(ProviderServer).where(ProviderServer.active.is_(True)).order_by(ProviderServer.id))).all()
+  names=[x.name for x in servers if x.api_url and x.api_key]
+ for name in names:
+  try:
+   count,cats=await sync_provider_catalog(name)
+   results.append((name,count,cats,None))
+   log.info("%s catalog refreshed: %s services in %s categories",name,count,cats)
+  except Exception as e:
+   results.append((name,0,0,str(e)[:200]))
+   log.warning("%s catalog refresh failed: %s",name,str(e)[:200])
+ return results
+async def provider_catalog_poller():
+ while True:
+  try:
+   await asyncio.sleep(60)
+   await sync_all_provider_catalogs()
+  except Exception as e: log.warning("Provider catalog refresh loop failed: %s",str(e)[:200])
 def clean_emoji(value):
  return str(value).replace("\\n", "\n")
 def has_emoji(value):
@@ -390,7 +430,8 @@ async def choose_service(c:CallbackQuery,state:FSMContext):
  if v.pricing_type=="fixed":
   await state.update_data(quantity=1,estimated_total=str(Decimal(v.price_per_1000).quantize(Decimal("0.01"))))
   await state.set_state(Steps.target)
-  await c.message.answer(f" <b>{v.name}</b>\n Price: <b>{Decimal(v.price_per_1000):.2f} BDT</b>\n\nআপনার Free Fire Player UID দিন।",parse_mode="HTML")
+  prompt="আপনার Target Link দিন।" if v.provider_service_id else "আপনার Free Fire Player UID দিন।"
+  await c.message.answer(f" <b>{v.name}</b>\n Price: <b>{Decimal(v.price_per_1000):.2f} BDT</b>\n\n{prompt}",parse_mode="HTML")
  else:
   await state.set_state(Steps.qty)
   await c.message.answer(f" <b>Enter Quantity</b>\n\n Service: <b>{v.name}</b>\n Rate: <b>{Decimal(v.price_per_1000):.2f} BDT / 1K</b>\n Minimum: <b>{v.min_quantity}</b>\n Maximum: <b>{v.max_quantity}</b>\n\nশুধু quantity number লিখুন।",parse_mode="HTML")
@@ -428,8 +469,14 @@ async def target(m:Message,state:FSMContext):
   await state.set_state(Steps.qty)
   return await m.answer(f" <b>{v.name}</b>\n Rate: <b>{Decimal(v.price_per_1000):.2f} BDT / 1K</b>\n Minimum: <b>{v.min_quantity}</b>\n Maximum: <b>{v.max_quantity}</b>\n\nQuantity লিখুন।",parse_mode="HTML",reply_markup=order_back_keyboard())
  async with Session() as s: v=await s.get(Service,data.get("service_id"))
- if v and v.pricing_type=="fixed":
+ if v and (v.provider_type or "").strip().lower() in ("subscription","subscriptions"):
+  valid=bool(link) and len(link)<=1000 and " " not in link
+ elif v and v.pricing_type=="fixed" and not v.provider_service_id:
   if not link.isdigit() or not 6<=len(link)<=15: return await m.answer(" সঠিক Free Fire Player UID দিন (৬–১৫ সংখ্যার)।")
+ elif v and v.pricing_type=="fixed" and v.provider_service_id:
+  u=urlparse(link)
+  if u.scheme not in ("https","http") or not u.netloc or " " in link or len(link)>1000:
+   return await m.answer("সঠিক Target Link পাঠান।")
  else:
   try:
    u=urlparse(link)
@@ -446,7 +493,52 @@ async def target(m:Message,state:FSMContext):
   await state.clear(); return await m.answer("Service unavailable. আবার NEW ORDER থেকে শুরু করুন।",reply_markup=keyboard(m.from_user.id in ADMINS))
  q=int(data["quantity"]); total=(Decimal(v.price_per_1000).quantize(Decimal("0.01")) if v.pricing_type=="fixed" else (Decimal(q)*Decimal(v.price_per_1000)/Decimal(1000)).quantize(Decimal("0.01")))
  await state.update_data(target=link,estimated_total=str(total))
+ ptype=(v.provider_type or "Default").strip().lower()
+ extra_specs={
+  "custom comments":("comments","আপনার comments-গুলো আলাদা লাইনে পাঠান।"),
+  "comments":("comments","আপনার comments-গুলো আলাদা লাইনে পাঠান।"),
+  "keywords":("keywords","Keywords আলাদা লাইনে পাঠান।"),
+  "usernames":("usernames","Usernames আলাদা লাইনে পাঠান।"),
+  "mentions hashtag":("hashtag","Hashtag পাঠান (যেমন #example)।"),
+  "hashtag":("hashtag","Hashtag পাঠান (যেমন #example)।"),
+  "mentions user followers":("username","Source username বা profile URL পাঠান।"),
+  "username":("username","Source username বা profile URL পাঠান।"),
+  "mentions media likers":("media","Media URL পাঠান।"),
+  "media":("media","Media URL পাঠান।"),
+  "poll":("answer_number","Poll-এর answer number পাঠান।")
+ }
+ if ptype in ("subscription","subscriptions"):
+  await state.update_data(provider_extra_key="subscription")
+  await state.set_state(Steps.provider_extra)
+  return await m.answer("Subscription details এই format-এ পাঠান:\nusername | min | max | delay\nExample: example_user | 10 | 100 | 0")
+ if ptype in extra_specs:
+  key,prompt=extra_specs[ptype]
+  await state.update_data(provider_extra_key=key)
+  await state.set_state(Steps.provider_extra)
+  return await m.answer(prompt)
  await m.answer(f" <b>Confirm Your Order</b>\n━━━━━━━━━━━━━━━━━━━━\n Service: <b>{v.name}</b>\n"+(f" Quantity: <b>{q}</b>\n" if v.pricing_type!="fixed" else "")+f" Player UID / Target: <code>{link}</code>\n Total Cost: <b>{total:.2f} BDT</b>\n\nConfirm করলে ব্যালেন্স থেকে টাকা কেটে Admin Pending হবে।",parse_mode="HTML",reply_markup=inline([[(" Confirm Order","order:confirm"),(" Cancel","order:cancel")]]))
+async def provider_extra_input(m:Message,state:FSMContext):
+ data=await state.get_data()
+ key=data.get("provider_extra_key")
+ value=(m.text or "").strip()
+ if not value: return await m.answer("তথ্য খালি রাখা যাবে না। আবার পাঠান।")
+ if key=="subscription":
+  parts=[x.strip() for x in value.split("|")]
+  if len(parts)!=4 or not parts[0] or not all(x.isdigit() for x in parts[1:]):
+   return await m.answer("Format: username | min | max | delay")
+  mn,mx,delay=map(int,parts[1:])
+  if mn<1 or mx<mn or mx>10000000 or delay not in (0,5,10,15,30,60,90,120,150,180,210,240,270,300,360,420,480,540,600):
+   return await m.answer("Min/max/delay সঠিক নয়। Delay: 0, 5, 10 ... 600 minutes.")
+  value={"username":parts[0],"min":str(mn),"max":str(mx),"delay":str(delay)}
+ await state.update_data(provider_extra_value=value)
+ data=await state.get_data()
+ async with Session() as s: v=await s.get(Service,int(data["service_id"]))
+ if not v or not v.active:
+  await state.clear(); return await m.answer("Service unavailable. আবার NEW ORDER থেকে শুরু করুন।",reply_markup=keyboard(m.from_user.id in ADMINS))
+ q=int(data["quantity"])
+ total=(Decimal(v.price_per_1000).quantize(Decimal("0.01")) if v.pricing_type=="fixed" else (Decimal(q)*Decimal(v.price_per_1000)/Decimal(1000)).quantize(Decimal("0.01")))
+ display=value if isinstance(value,str) else " | ".join(value.values())
+ await m.answer(f" <b>Confirm Your Order</b>\n━━━━━━━━━━━━━━━━━━━━\n Service: <b>{v.name}</b>\n Quantity: <b>{q}</b>\n Target: <code>{data['target']}</code>\n Extra: <code>{html.escape(display[:1200])}</code>\n Total Cost: <b>{total:.2f} BDT</b>\n\nConfirm করলে ব্যালেন্স থেকে টাকা কেটে Provider-এ অর্ডার পাঠানো হবে।",parse_mode="HTML",reply_markup=inline([[(" Confirm Order","order:confirm"),(" Cancel","order:cancel")]]))
 async def order_confirm(c:CallbackQuery,state:FSMContext):
  data=await state.get_data()
  if not all(k in data for k in ("service_id","quantity","target")):
@@ -457,7 +549,7 @@ async def order_confirm(c:CallbackQuery,state:FSMContext):
   if not v.provider_service_id or not v.provider_server_id: return await c.answer("এই সার্ভিসটি Provider-এ যুক্ত নয়। Admin-কে জানান।",show_alert=True)
   q=int(data["quantity"])
   if q<v.min_quantity or q>v.max_quantity: return await c.answer("Quantity limit changed. Please retry.",show_alert=True)
-  total=(Decimal(q)*Decimal(v.price_per_1000)/Decimal(1000)).quantize(Decimal("0.01"))
+  total=(Decimal(v.price_per_1000).quantize(Decimal("0.01")) if v.pricing_type=="fixed" else (Decimal(q)*Decimal(v.price_per_1000)/Decimal(1000)).quantize(Decimal("0.01")))
   if Decimal(u.balance)<total:
    await c.answer("Insufficient balance. আগে Deposit করুন।",show_alert=True)
    await c.message.answer(f"পর্যাপ্ত Balance নেই।\nOrder Cost: {total:.2f} BDT\nAvailable: {Decimal(u.balance):.2f} BDT",reply_markup=keyboard(c.from_user.id in ADMINS))
@@ -468,14 +560,24 @@ async def order_confirm(c:CallbackQuery,state:FSMContext):
   u.balance=Decimal(u.balance)-total
   row=Order(user_id=c.from_user.id,service_id=v.id,quantity=q,total=total,target=data["target"],status="submitting")
   s.add(row); await s.commit(); await s.refresh(row)
-  oid=row.id; bal=u.balance; service_name=v.name; provider_id=v.provider_service_id
+  oid=row.id; bal=u.balance; service_name=v.name; provider_id=v.provider_service_id; provider_type=(v.provider_type or "Default").strip().lower()
  await state.clear()
  # Acknowledge the Telegram callback immediately; provider work continues after the user sees Pending.
  try: await c.answer("Order received — processing…")
  except Exception: pass
  await c.message.edit_text(f"⏳ <b>YOUR ORDER IS PENDING</b>\\n━━━━━━━━━━━━━━━━━━━━\\n Service: <b>{service_name}</b>\\n Quantity: <b>{q}</b>\\n Paid: <b>{total:.2f} BDT</b>\\n Status: <b>Pending</b>\\n\\nআপনার অর্ডার Provider-এ পাঠানো হচ্ছে…",parse_mode="HTML")
  try:
-  result=await provider_request(server.api_url,server.api_key,{"action":"add","service":provider_id,"link":data["target"],"quantity":str(q)})
+  provider_params={"action":"add","service":provider_id}
+  extra_key=data.get("provider_extra_key"); extra_value=data.get("provider_extra_value")
+  if provider_type in ("subscription","subscriptions"):
+   if not isinstance(extra_value,dict): raise RuntimeError("Subscription details missing")
+   provider_params.update(extra_value)
+  else:
+   provider_params["link"]=data["target"]
+   if provider_type not in ("package",) and extra_key not in ("comments","usernames"):
+    provider_params["quantity"]=str(q)
+   if extra_key and extra_value is not None: provider_params[extra_key]=str(extra_value)
+  result=await provider_request(server.api_url,server.api_key,provider_params)
   if not isinstance(result,dict) or not result.get("order"):
    raise RuntimeError(str(result.get("error","Provider order was not accepted")) if isinstance(result,dict) else "Invalid provider response")
   external_id=str(result["order"])
@@ -688,9 +790,13 @@ async def admin_action(c:CallbackQuery,state:FSMContext):
   async with Session() as s: x=await s.scalar(select(ProviderServer).where(ProviderServer.name=="SMMRX"))
   await state.set_state(Steps.provider_url); await c.message.answer("SMMRX API URL দিন (HTTPS)।\nবর্তমান: "+(x.api_url if x and x.api_url else "Not set"))
  elif a=="sync":
-  try:
-   count,cats=await sync_smmrx_catalog(); await c.message.answer(f"Catalog Sync complete. Services: {count}, Categories: {cats}. Rate: Provider rate + configured markup per 1K.")
-  except Exception as e: await c.message.answer("Sync failed: "+str(e))
+  results=await sync_all_provider_catalogs()
+  if not results: await c.message.answer("কোনো active provider configured নেই।")
+  else:
+   lines=["Provider catalog sync result:"]
+   for name,count,cats,error in results:
+    lines.append(f"{name}: "+(f"{count} services / {cats} categories" if not error else "FAILED — "+error))
+   await c.message.answer("\n".join(lines))
  elif a=="markup": await state.set_state(Steps.provider_markup); await c.message.answer("প্রতি 1K-তে অতিরিক্ত BDT লিখুন। Default 2")
  elif a=="addserver": await state.set_state(Steps.add_server); await c.message.answer("নতুন Server name লিখুন।")
  elif a=="servers":
@@ -1118,24 +1224,21 @@ async def main():
   await c.execute(text("ALTER TABLE deposit_checkouts ADD COLUMN IF NOT EXISTS crypto_proof_image TEXT"))
   await c.execute(text("ALTER TABLE payment_configs ADD COLUMN IF NOT EXISTS display_name VARCHAR(40) NOT NULL DEFAULT ''"))
   await c.execute(text("ALTER TABLE services ADD COLUMN IF NOT EXISTS provider_service_id VARCHAR(80)"))
+  await c.execute(text("ALTER TABLE services ADD COLUMN IF NOT EXISTS provider_type VARCHAR(80) NOT NULL DEFAULT 'Default'"))
   await c.execute(text("ALTER TABLE services ADD COLUMN IF NOT EXISTS provider_server_id INTEGER REFERENCES provider_servers(id)"))
   await c.execute(text("ALTER TABLE orders ADD COLUMN IF NOT EXISTS provider_order_id VARCHAR(80)"))
- if await configure_smmrx_from_env():
-  try:
-   count,cats=await sync_smmrx_catalog()
-   log.info("Initial SMMRX catalog sync: %s services in %s categories",count,cats)
-  except Exception as e:
-   log.warning("Initial SMMRX catalog sync failed: %s",str(e)[:200])
- async with Session() as s:
-  provider=await s.scalar(select(ProviderServer).where(ProviderServer.name=="SMMRX",ProviderServer.active.is_(True)))
-  if not provider or not provider.api_url or not provider.api_key:
-   # Until the new provider is configured, hide the legacy catalog without deleting order history.
-   cats=(await s.scalars(select(Category))).all()
-   for cat in cats:
-    cat.active=False
-    rows=(await s.scalars(select(Service).where(Service.category_id==cat.id))).all()
-    for row in rows: row.active=False
-   await s.commit()
+ try:
+  await configure_smmrx_from_env()
+ except Exception as e:
+  log.warning("SMMRX environment configuration failed: %s",str(e)[:160])
+ try:
+  await configure_smmzom_from_env()
+ except Exception as e:
+  log.warning("Smmzom environment configuration failed: %s",str(e)[:160])
+ initial_sync=await sync_all_provider_catalogs()
+ for provider_name,count,cats,error in initial_sync:
+  if error: log.warning("Initial %s catalog sync failed: %s",provider_name,error)
+  else: log.info("Initial %s catalog sync: %s services in %s categories",provider_name,count,cats)
  if not TOKEN:
   log.warning("BOT_TOKEN not set. Waiting for token to be added in Render Environment.")
   while not os.getenv("BOT_TOKEN","").strip(): await asyncio.sleep(30)
@@ -1151,7 +1254,7 @@ async def main():
  dp.message.register(orders,F.text.in_({"My Order"," MY ORDER","📦 MY ORDER"})); dp.message.register(price_info,F.text.in_({" PRICE & INFO","🔔 PRICE & INFO"})); dp.message.register(admin,F.text.in_({"Admin Panel","📌 Admin Panel"}))
  dp.callback_query.register(category,F.data.startswith("cat:") | F.data.startswith("group:")); dp.callback_query.register(choose_service,F.data.startswith("svc:"))
  dp.callback_query.register(admin_action,F.data.startswith("adm:")); dp.callback_query.register(select_service_category,F.data.startswith("svcaddcat:")); dp.callback_query.register(deposit_review,F.data.startswith("dapprove:") | F.data.startswith("dreject:")); dp.callback_query.register(order_confirm,F.data=="order:confirm"); dp.callback_query.register(order_cancel,F.data=="order:cancel"); dp.callback_query.register(order_status_action,F.data.startswith("orderstatus:")); dp.callback_query.register(history_page,F.data.startswith("history:"))
- dp.message.register(quantity,Steps.qty); dp.message.register(target,Steps.target); dp.message.register(deposit_amount,Steps.deposit)
+ dp.message.register(quantity,Steps.qty); dp.message.register(target,Steps.target); dp.message.register(provider_extra_input,Steps.provider_extra); dp.message.register(deposit_amount,Steps.deposit)
  dp.message.register(add_category,Steps.category); dp.message.register(add_provider_server,Steps.add_server); dp.message.register(provider_url_input,Steps.provider_url); dp.message.register(provider_key_input,Steps.provider_key); dp.message.register(provider_markup_input,Steps.provider_markup); dp.message.register(referral_percent_input,Steps.referral_percent); dp.message.register(service_name,Steps.service_name); dp.message.register(service_price,Steps.service_price); dp.message.register(edit_service_name,Steps.edit_service_name); dp.message.register(edit_service_price,Steps.edit_service_price); dp.message.register(add_service,Steps.service); dp.message.register(delete_category,Steps.deletecat); dp.message.register(set_min_deposit,Steps.min_deposit); dp.message.register(add_payment_method,Steps.payment_method); dp.message.register(set_payment_number,Steps.payment_number)
  import uvicorn
  from fastapi import Request, HTTPException
