@@ -140,8 +140,9 @@ async def configure_smmrx_from_env():
   await s.commit()
  return True
 async def get_usd_bdt_rate():
- # Fixed conversion rate requested by the owner: 1 USD = BDT 130.
- return Decimal("130")
+ # Provider website catalog prices are already displayed in BDT.
+ # No USD conversion is used for catalog pricing.
+ return Decimal("1")
 async def configure_smmzom_from_env():
  api_url=os.getenv("SMMZOM_API_URL","https://smmzom.com/api/v2").strip()
  api_key=os.getenv("SMMZOM_API_KEY","").strip()
@@ -202,11 +203,10 @@ async def sync_provider_catalog(provider_name):
   provider_markup=Decimal(setting.value) if setting and setting.value else Decimal("2")
   for pid,name,cat,service_type,rate,mn,mx in rows:
    v=await s.scalar(select(Service).where(Service.provider_server_id==server.id,Service.provider_service_id==pid))
-   # Smmzom catalog rates are already BDT; other providers are USD and
-   # converted at the fixed BDT 130/USD rate above. Apply one markup tier
-   # to the provider's original rate expressed in BDT, then calculate all
-   # service types (including Package) per 1,000 units.
-   base_rate=rate if is_smmzom else rate*usd_bdt
+   # All provider website catalog rates are already BDT.
+   # Never convert or multiply by a USD/BDT exchange rate.
+   # Apply the user's markup tier directly to the original BDT rate.
+   base_rate=rate
    markup=(Decimal("0") if base_rate<Decimal("3") else Decimal("2") if base_rate<=Decimal("20") else Decimal("5") if base_rate<=Decimal("100") else Decimal("10") if base_rate<=Decimal("300") else Decimal("20"))
    package_type=False
    price=(base_rate+markup).quantize(Decimal("0.0001"))
