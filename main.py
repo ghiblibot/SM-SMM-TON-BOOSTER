@@ -242,7 +242,7 @@ async def provider_catalog_poller():
    await sync_all_provider_catalogs()
   except Exception as e: log.warning("Provider catalog refresh loop failed: %s",str(e)[:200])
 def clean_emoji(value):
- return str(value).replace("\n", "\n")
+ return str(value).replace("\\n", "\n")
 def has_emoji(value):
  return any(ord(ch)>=0x1F000 or 0x2600<=ord(ch)<=0x27BF for ch in str(value))
 def ensure_message_emoji(value):
@@ -430,7 +430,7 @@ async def services(m:Message,state:FSMContext):
   cats=(await s.scalars(select(Category).where(Category.active.is_(True),Category.kind!="topup").order_by(Category.id))).all()
  if not cats: return await m.answer("No service categories available yet.",reply_markup=keyboard(m.from_user.id in ADMINS))
  await state.set_state(Steps.order_category)
- await m.answer(" NEW ORDER\nনিচের মেনু থেকে ক্যাটাগরি নির্বাচন করুন।",reply_markup=order_keyboard([[KeyboardButton(text=c.name)] for c in cats]+[[KeyboardButton(text="⬅️ MAIN MENU")]],m.from_user.id in ADMINS))
+ await m.answer(" NEW ORDER\\nনিচের মেনু থেকে ক্যাটাগরি নির্বাচন করুন।",reply_markup=order_keyboard([[KeyboardButton(text=c.name)] for c in cats]+[[KeyboardButton(text="⬅️ MAIN MENU")]],m.from_user.id in ADMINS))
 async def order_category_text(m:Message,state:FSMContext):
  if await handle_order_menu(m,state): return
  name=normalize_button_text(m.text)
@@ -441,7 +441,7 @@ async def order_category_text(m:Message,state:FSMContext):
  if not items: return await m.answer("এই ক্যাটাগরিতে এখনো কোনো active service নেই।")
  await state.update_data(order_category_id=cat.id)
  await state.set_state(Steps.order_service)
- await m.answer(f" {cat.name}\nনিচ থেকে সার্ভিস নির্বাচন করুন।",reply_markup=order_keyboard([[KeyboardButton(text=v.name)] for v in items]+[[KeyboardButton(text="⬅️ BACK TO CATEGORIES")]],m.from_user.id in ADMINS))
+ await m.answer(f" {cat.name}\\nনিচ থেকে সার্ভিস নির্বাচন করুন।",reply_markup=order_keyboard([[KeyboardButton(text=v.name)] for v in items]+[[KeyboardButton(text="⬅️ BACK TO CATEGORIES")]],m.from_user.id in ADMINS))
 async def order_service_text(m:Message,state:FSMContext):
  if await handle_order_menu(m,state): return
  name=normalize_button_text(m.text)
@@ -457,10 +457,10 @@ async def order_service_text(m:Message,state:FSMContext):
  if v.pricing_type=="fixed":
   await state.update_data(quantity=1,estimated_total=str(Decimal(v.price_per_1000).quantize(Decimal("0.01"))))
   await state.set_state(Steps.target)
-  await m.answer(f" {v.name}\n Price: {Decimal(v.price_per_1000):.2f} BDT\nআপনার Free Fire Player UID দিন।",reply_markup=keyboard(m.from_user.id in ADMINS))
+  await m.answer(f" {v.name}\\n Price: {Decimal(v.price_per_1000):.2f} BDT\\nআপনার Free Fire Player UID দিন।",reply_markup=keyboard(m.from_user.id in ADMINS))
  else:
   await state.set_state(Steps.qty)
-  await m.answer(f" {v.name}\n Rate: {Decimal(v.price_per_1000):.2f} BDT / 1K\n Minimum: {v.min_quantity}\n Maximum: {v.max_quantity}\nQuantity লিখুন।",reply_markup=order_back_keyboard())
+  await m.answer(f" {v.name}\\n Rate: {Decimal(v.price_per_1000):.2f} BDT / 1K\\n Minimum: {v.min_quantity}\\n Maximum: {v.max_quantity}\\nQuantity লিখুন।",reply_markup=order_back_keyboard())
 async def price_info(m:Message):
  async with Session() as s:
   cats=(await s.scalars(select(Category).where(Category.active.is_(True),Category.kind!="topup").order_by(Category.id))).all()
@@ -667,7 +667,7 @@ async def order_confirm(c:CallbackQuery,state:FSMContext):
  # Acknowledge the Telegram callback immediately; provider work continues after the user sees Pending.
  try: await c.answer("Order received — processing…")
  except Exception: pass
- await c.message.edit_text(f"⏳ <b>YOUR ORDER IS PENDING</b>\n━━━━━━━━━━━━━━━━━━━━\n Service: <b>{service_name}</b>\n Quantity: <b>{q}</b>\n Paid: <b>{total:.2f} BDT</b>\n Status: <b>Pending</b>\n\nআপনার অর্ডার Provider-এ পাঠানো হচ্ছে…",parse_mode="HTML")
+ await c.message.edit_text(f"⏳ <b>YOUR ORDER IS PENDING</b>\\n━━━━━━━━━━━━━━━━━━━━\\n Service: <b>{service_name}</b>\\n Quantity: <b>{q}</b>\\n Paid: <b>{total:.2f} BDT</b>\\n Status: <b>Pending</b>\\n\\nআপনার অর্ডার Provider-এ পাঠানো হচ্ছে…",parse_mode="HTML")
  try:
   provider_params={"action":"add","service":provider_id}
   extra_key=data.get("provider_extra_key"); extra_value=data.get("provider_extra_value")
@@ -769,7 +769,7 @@ async def build_history_page(user_id:int,page:int):
  nav=[]
  if page>0: nav.append(("⬅️ Previous",f"history:{page-1}"))
  if page<total_pages-1: nav.append(("➡️ Next",f"history:{page+1}"))
- return "\n".join(lines),inline([nav]) if nav else None
+ return "\\n".join(lines),inline([nav]) if nav else None
 async def history(m:Message):
  body,markup=await build_history_page(m.from_user.id,0)
  await m.answer(body,reply_markup=markup)
@@ -793,7 +793,7 @@ async def deposit_amount(m:Message,state:FSMContext):
   a=Decimal(raw)
   if not a.is_finite() or a<minimum or a>25000 or a.as_tuple().exponent < -2: raise InvalidOperation()
  except (InvalidOperation,ValueError):
-  return await m.answer(f" সঠিক Amount লিখুন।\n Minimum: {minimum:.2f} BDT\n Maximum: 25000.00 BDT\nExample: 100")
+  return await m.answer(f" সঠিক Amount লিখুন।\\n Minimum: {minimum:.2f} BDT\\n Maximum: 25000.00 BDT\\nExample: 100")
  async with Session() as s:
   row=Deposit(user_id=m.from_user.id,amount=a.quantize(Decimal("0.01")),method="manual",status="pending_payment")
   s.add(row)
@@ -803,7 +803,7 @@ async def deposit_amount(m:Message,state:FSMContext):
   await s.commit()
  for aid in ADMINS:
   try:
-   await m.bot.send_message(aid,f"🆕 নতুন Deposit Request\n👤 User ID: {m.from_user.id}\n💰 Amount: {a.quantize(Decimal('0.01')):.2f} BDT\n🧾 Deposit ID: #{row.id}\n⏳ Status: Payment submission pending")
+   await m.bot.send_message(aid,f"🆕 নতুন Deposit Request\\n👤 User ID: {m.from_user.id}\\n💰 Amount: {a.quantize(Decimal('0.01')):.2f} BDT\\n🧾 Deposit ID: #{row.id}\\n⏳ Status: Payment submission pending")
   except Exception: pass
  await state.clear()
  amount_text=f"{a.quantize(Decimal('0.01')):.2f}"
@@ -846,16 +846,16 @@ async def deposit_review(c:CallbackQuery):
  await c.message.edit_text(f"Deposit #{dep_id} — {status.upper()} · {amount} BDT")
  try:
   if status=="approved":
-   await c.bot.send_message(user_id,f"✅ **ডিপোজিট সফলভাবে যোগ হয়েছে!**\n\n👤 **ইউজার আইডি:** {user_id}\n💰 **যোগ করা হয়েছে: {Decimal(amount):.2f} BDT**\n\n📌 **আগের ব্যালেন্স: {previous_balance:.2f} BDT**\n📌 **বর্তমান ব্যালেন্স: {current_balance:.2f} BDT**\n━━━━━━━━━━━━━━━━━━\n🔐 **𝐀𝐝𝐦𝐢𝐧 𝐓𝐫𝐚𝐧𝐬𝐚𝐜𝐭𝐢𝐨𝐧 𝐂𝐨𝐦𝐩𝐥𝐞𝐭𝐞𝐝**",parse_mode="Markdown")
+   await c.bot.send_message(user_id,f"✅ **ডিপোজিট সফলভাবে যোগ হয়েছে!**\\n\\n👤 **ইউজার আইডি:** {user_id}\\n💰 **যোগ করা হয়েছে: {Decimal(amount):.2f} BDT**\\n\\n📌 **আগের ব্যালেন্স: {previous_balance:.2f} BDT**\\n📌 **বর্তমান ব্যালেন্স: {current_balance:.2f} BDT**\\n━━━━━━━━━━━━━━━━━━\\n🔐 **𝐀𝐝𝐦𝐢𝐧 𝐓𝐫𝐚𝐧𝐬𝐚𝐜𝐭𝐢𝐨𝐧 𝐂𝐨𝐦𝐩𝐥𝐞𝐭𝐞𝐝**",parse_mode="Markdown")
   else:
-   await c.bot.send_message(user_id,f"❌ Deposit Rejected\n🧾 Deposit ID: #{dep_id}\n💰 Amount: {amount} BDT\n📩 প্রয়োজনে Support-এ যোগাযোগ করুন।")
+   await c.bot.send_message(user_id,f"❌ Deposit Rejected\\n🧾 Deposit ID: #{dep_id}\\n💰 Amount: {amount} BDT\\n📩 প্রয়োজনে Support-এ যোগাযোগ করুন।")
  except Exception: pass
  if referral_notice:
   parent_id,reward,approved_dep_id,referred_user_id=referral_notice
-  try: await c.bot.send_message(parent_id,f"🎉 Referral Commission Added!\n👤 আপনার রেফার করা User: {referred_user_id}\n🧾 Deposit ID: #{approved_dep_id}\n💸 কমিশন: +{reward:.2f} BDT\n💰 কমিশন আপনার Balance-এ যোগ হয়েছে।")
+  try: await c.bot.send_message(parent_id,f"🎉 Referral Commission Added!\\n👤 আপনার রেফার করা User: {referred_user_id}\\n🧾 Deposit ID: #{approved_dep_id}\\n💸 কমিশন: +{reward:.2f} BDT\\n💰 কমিশন আপনার Balance-এ যোগ হয়েছে।")
   except Exception: pass
  for aid in ADMINS:
-  try: await c.bot.send_message(aid,f"{'✅ Deposit Approved' if status=='approved' else '❌ Deposit Rejected'}\n🧾 Deposit ID: #{dep_id}\n👤 User: {user_id}\n💰 Amount: {amount} BDT")
+  try: await c.bot.send_message(aid,f"{'✅ Deposit Approved' if status=='approved' else '❌ Deposit Rejected'}\\n🧾 Deposit ID: #{dep_id}\\n👤 User: {user_id}\\n💰 Amount: {amount} BDT")
   except Exception: pass
  await c.answer("Done")
 async def order_status_action(c:CallbackQuery):
@@ -968,14 +968,14 @@ async def admin_action(c:CallbackQuery,state:FSMContext):
  elif a=="mindeposit":
   async with Session() as s: current=await get_min_deposit(s)
   await state.set_state(Steps.min_deposit)
-  await c.message.answer(f"বর্তমান Minimum Deposit: {current:.2f} BDT\nনতুন Minimum Deposit amount লিখুন। উদাহরণ: 150")
+  await c.message.answer(f"বর্তমান Minimum Deposit: {current:.2f} BDT\\nনতুন Minimum Deposit amount লিখুন। উদাহরণ: 150")
  elif a=="editdeposit":
   async with Session() as s:
    minimum=await get_min_deposit(s); configs=(await s.scalars(select(PaymentConfig).order_by(PaymentConfig.id))).all()
   rows=[[(f" Minimum: {minimum:.2f} BDT","adm:mindeposit")]]
   for x in configs: rows.append([(f"{'' if x.active else ''} {x.display_name or x.method} — {'ON' if x.active else 'OFF'}","adm:pm_toggle:"+x.method),(f" Number: {x.number or 'Not set'}","adm:pm_number:"+x.method)])
   rows.append([(" Add Payment Method","adm:pm_add")])
-  await c.message.answer(" <b>Edit Deposit Settings</b>\nMinimum Deposit, payment methods ও receiving number এখান থেকে পরিবর্তন করুন।",parse_mode="HTML",reply_markup=inline(rows))
+  await c.message.answer(" <b>Edit Deposit Settings</b>\\nMinimum Deposit, payment methods ও receiving number এখান থেকে পরিবর্তন করুন।",parse_mode="HTML",reply_markup=inline(rows))
  elif a=="pm_toggle":
   method=c.data.split(":",2)[2]
   async with Session() as s:
