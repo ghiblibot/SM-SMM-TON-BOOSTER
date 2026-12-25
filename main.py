@@ -184,6 +184,10 @@ async def sync_provider_catalog(provider_name):
    pid=str(x["service"]); name=str(x["name"]).strip()[:160]
    cat=str(x.get("category") or "Other Services").strip()[:120]
    service_type=str(x.get("type") or "Default").strip()[:80]
+   # Free Fire/top-up remains manual and is deliberately excluded from provider sync.
+   free_fire_text=(name+" "+cat).lower().replace("_"," ").replace("-"," ")
+   if "free fire" in free_fire_text or "freefire" in free_fire_text:
+    continue
    rate=Decimal(str(x["rate"])); mn=int(x.get("min",1)); mx=int(x.get("max",10000000))
    if pid and name and rate.is_finite() and rate>=0 and mn>0 and mx>=mn:
     rows.append((pid,name,cat,service_type,rate,mn,mx))
