@@ -415,6 +415,12 @@ async def back_to_main(m:Message,state:FSMContext):
  await state.clear()
  await m.answer("Main Menu",reply_markup=keyboard(m.from_user.id in ADMINS))
 
+async def unknown_message(m:Message):
+ await m.answer("এই অপশনটি বুঝতে পারিনি। নিচের মেনু থেকে নির্বাচন করুন অথবা /start দিন।",reply_markup=keyboard(m.from_user.id in ADMINS))
+async def unknown_callback(c:CallbackQuery):
+ try: await c.answer("এই বাটনটি এখন আর সক্রিয় নেই। /start দিয়ে আবার খুলুন।",show_alert=True)
+ except Exception: pass
+
 async def start(m:Message):
  p=(m.text or "").split(maxsplit=1); ref=int(p[1]) if len(p)>1 and p[1].isdigit() else None
  async with Session() as s: await ensure_user(s,m.from_user,ref); await s.commit()
@@ -1379,8 +1385,10 @@ async def main():
  dp.message.register(orders,F.text.in_({"My Order"," MY ORDER","📦 MY ORDER"})); dp.message.register(price_info,F.text.in_({" PRICE & INFO","🔔 PRICE & INFO"})); dp.message.register(admin,F.text.in_({"Admin Panel","📌 Admin Panel"}))
  dp.callback_query.register(check_join,F.data=="join:check"); dp.callback_query.register(category,F.data.startswith("cat:") | F.data.startswith("group:")); dp.callback_query.register(choose_service,F.data.startswith("svc:"))
  dp.callback_query.register(admin_action,F.data.startswith("adm:")); dp.callback_query.register(select_service_category,F.data.startswith("svcaddcat:")); dp.callback_query.register(deposit_review,F.data.startswith("dapprove:") | F.data.startswith("dreject:")); dp.callback_query.register(order_confirm,F.data=="order:confirm"); dp.callback_query.register(order_back,F.data=="order:back"); dp.callback_query.register(order_cancel,F.data=="order:cancel"); dp.callback_query.register(order_status_action,F.data.startswith("orderstatus:")); dp.callback_query.register(history_page,F.data.startswith("history:"))
+ dp.callback_query.register(unknown_callback)
  dp.message.register(quantity,Steps.qty); dp.message.register(target,Steps.target); dp.message.register(provider_extra_input,Steps.provider_extra); dp.message.register(deposit_amount,Steps.deposit)
  dp.message.register(add_category,Steps.category); dp.message.register(add_provider_server,Steps.add_server); dp.message.register(provider_url_input,Steps.provider_url); dp.message.register(provider_key_input,Steps.provider_key); dp.message.register(provider_markup_input,Steps.provider_markup); dp.message.register(referral_percent_input,Steps.referral_percent); dp.message.register(service_name,Steps.service_name); dp.message.register(service_price,Steps.service_price); dp.message.register(edit_service_name,Steps.edit_service_name); dp.message.register(edit_service_price,Steps.edit_service_price); dp.message.register(add_service,Steps.service); dp.message.register(delete_category,Steps.deletecat); dp.message.register(set_min_deposit,Steps.min_deposit); dp.message.register(add_payment_method,Steps.payment_method); dp.message.register(set_payment_number,Steps.payment_number)
+ dp.message.register(unknown_message)
  import uvicorn
  from fastapi import Request, HTTPException
  from webapp import app as website_app, crypto_deposit_poller
