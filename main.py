@@ -334,6 +334,8 @@ async def handle_order_menu(m:Message,state:FSMContext):
  elif choice=="🧬 REFER & EARN": await refer(m,m.bot)
  else: await routes[choice](m)
  return True
+def provider_display_name(name):
+ return "SM SMM TON BOOSTER" if str(name).strip().lower()=="smmzom" else str(name)
 def inline(rows):
  styles=("danger","primary","success")
  index=0
@@ -354,7 +356,7 @@ async def ensure_user(s,tg,ref=None):
 async def start(m:Message):
  p=(m.text or "").split(maxsplit=1); ref=int(p[1]) if len(p)>1 and p[1].isdigit() else None
  async with Session() as s: await ensure_user(s,m.from_user,ref); await s.commit()
- await m.answer("  <b>WELCOME TO SM SMM BOOSTER</b>\n━━━━━━━━━━━━━━━━━━━━\n মার্কেটের সেরা সার্ভিস ও প্রতিযোগিতামূলক দাম\n সহজ অর্ডার ও ডিপোজিট সিস্টেম\n bKash / Nagad Manual Deposit\n দ্রুত Support\n━━━━━━━━━━━━━━━━━━━━\n নিচের মেনু থেকে প্রয়োজনীয় অপশন নির্বাচন করুন।",parse_mode="HTML",reply_markup=keyboard(m.from_user.id in ADMINS))
+ await m.answer("  <b>WELCOME TO SM SMM TON BOOSTER</b>\n━━━━━━━━━━━━━━━━━━━━\n মার্কেটের সেরা সার্ভিস ও প্রতিযোগিতামূলক দাম\n সহজ অর্ডার ও ডিপোজিট সিস্টেম\n bKash / Nagad Manual Deposit\n দ্রুত Support\n━━━━━━━━━━━━━━━━━━━━\n নিচের মেনু থেকে প্রয়োজনীয় অপশন নির্বাচন করুন।",parse_mode="HTML",reply_markup=keyboard(m.from_user.id in ADMINS))
 async def services(m:Message,state:FSMContext):
  async with Session() as s:
   cats=(await s.scalars(select(Category).where(Category.active.is_(True),Category.kind!="topup").order_by(Category.id))).all()
@@ -694,7 +696,7 @@ async def deposit_amount(m:Message,state:FSMContext):
  await m.answer(f" <b>DEPOSIT SUMMARY</b>\n━━━━━━━━━━━━━━━━━━━━\n Telegram ID: <code>{m.from_user.id}</code>\n Current Balance: <b>{current_balance:.2f} BDT</b>\n Deposit Amount: <b>{amount_text} BDT</b>\n Payment ID: <code>#{row.id}</code>\n Status: <b>Pending Payment</b>\n━━━━━━━━━━━━━━━━━━━━\n নিচের <b>PAY NOW</b> বাটনে চাপ দিয়ে Admin Panel থেকে চালু রাখা যেকোনো Payment Method নির্বাচন করুন। টাকা পাঠিয়ে Sender Number ও TrxID জমা দিন। Admin যাচাই করে Approve করলে Balance যোগ হবে।",parse_mode="HTML",reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=" PAY NOW",url=checkout_url,style="success")]]) if checkout_url else keyboard(m.from_user.id in ADMINS))
 async def admin(m:Message):
  if m.from_user.id not in ADMINS: return await m.answer("Unauthorized.")
- await m.answer(" <b>SM SMM BOOSTER — Admin Panel</b>",parse_mode="HTML",reply_markup=inline([[(" Pending Deposits","adm:deposits"),(" Pending Orders","adm:orders")],[(" SMMRX API Setup","adm:provider"),(" Sync Catalog","adm:sync")],[(" Markup +2/1K","adm:markup"),(" Provider Status","adm:servers")],[(" Edit Deposit Settings","adm:editdeposit")],[(" Referral Bonus %","adm:referral")]]))
+ await m.answer(" <b>SM SMM TON BOOSTER — Admin Panel</b>",parse_mode="HTML",reply_markup=inline([[(" Pending Deposits","adm:deposits"),(" Pending Orders","adm:orders")],[(" SMMRX API Setup","adm:provider"),(" Sync Catalog","adm:sync")],[(" Markup +2/1K","adm:markup"),(" Provider Status","adm:servers")],[(" Edit Deposit Settings","adm:editdeposit")],[(" Referral Bonus %","adm:referral")]]))
 async def deposit_review(c:CallbackQuery):
  if c.from_user.id not in ADMINS: return await c.answer("Unauthorized",show_alert=True)
  action,raw=c.data.split(":",1); dep_id=int(raw)
@@ -797,7 +799,7 @@ async def admin_action(c:CallbackQuery,state:FSMContext):
   else:
    lines=["Provider catalog sync result:"]
    for name,count,cats,error in results:
-    lines.append(f"{name}: "+(f"{count} services / {cats} categories" if not error else "FAILED — "+error))
+    lines.append(f"{provider_display_name(name)}: "+(f"{count} services / {cats} categories" if not error else "FAILED — "+error))
    await c.message.answer("\n".join(lines))
  elif a=="markup": await state.set_state(Steps.provider_markup); await c.message.answer("প্রতি 1K-তে অতিরিক্ত BDT লিখুন। Default 2")
  elif a=="addserver": await state.set_state(Steps.add_server); await c.message.answer("নতুন Server name লিখুন।")
@@ -806,7 +808,7 @@ async def admin_action(c:CallbackQuery,state:FSMContext):
   if not xs: await c.message.answer("এখনো কোনো Provider Server যোগ করা হয়নি। Admin Panel থেকে Add Server চাপুন।")
   for x in xs:
    configured=bool(x.api_url and x.api_key)
-   await c.message.answer(f"Server #{x.id}\nName: {x.name}\nAPI: {'Configured' if configured else 'Not configured yet'}\nStatus: {'ON' if x.active else 'OFF'}")
+   await c.message.answer(f"Server #{x.id}\nName: {provider_display_name(x.name)}\nAPI: {'Configured' if configured else 'Not configured yet'}\nStatus: {'ON' if x.active else 'OFF'}")
  elif a=="addcat": await state.set_state(Steps.category); await c.message.answer("Send category name.")
  elif a=="addsvc":
   async with Session() as s: cats=(await s.scalars(select(Category).order_by(Category.id))).all()
