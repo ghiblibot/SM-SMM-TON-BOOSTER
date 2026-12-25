@@ -445,16 +445,38 @@ async def price_info(m:Message):
   for cat in cats:
    items=(await s.scalars(select(Service).where(Service.category_id==cat.id,Service.active.is_(True)).order_by(Service.id))).all()
    if not items: continue
-   lines.append(f" <b>{cat.name}</b>")
+   lines.append(f"<b>{html.escape(cat.name)}</b>")
    for v in items:
+    service_name=html.escape(v.name)
     if v.pricing_type=="fixed":
-     lines.append(f"  • {v.name}\n     Price: <b>{Decimal(v.price_per_1000):.2f} BDT</b>")
+     lines.append(f"  • {service_name}\n     Price: <b>{Decimal(v.price_per_1000):.2f} BDT</b>")
     else:
-     lines.append(f"  • {v.name}\n     Rate: <b>{Decimal(v.price_per_1000):.4f} BDT / 1K</b>\n     Min: {v.min_quantity} ·  Max: {v.max_quantity}")
+     lines.append(f"  • {service_name}\n     Rate: <b>{Decimal(v.price_per_1000):.4f} BDT / 1K</b>\n     Min: {v.min_quantity} ·  Max: {v.max_quantity}")
    lines.append("")
  if not lines:
   return await m.answer("ℹ এখনো কোনো active SMM category বা service-এর Price Info নেই।")
- await m.answer(" <b>PRICE & INFO</b>\n━━━━━━━━━━━━━━━━━━━━\n" + "\n".join(lines) + "━━━━━━━━━━━━━━━━━━━━\n সর্বশেষ আপডেটেড দাম ও সার্ভিসের তথ্য এখানে দেখানো হচ্ছে।",parse_mode="HTML")
+ header="<b>PRICE &amp; INFO</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+ footer="\n━━━━━━━━━━━━━━━━━━━━\nসর্বশেষ আপডেটেড দাম ও সার্ভিসের তথ্য এখানে দেখানো হচ্ছে।"
+ # Telegram allows at most 4096 characters per message. Split at service-line
+ # boundaries so every category/service remains readable and every message is valid HTML.
+ max_chars=3500
+ chunks=[]
+ current=[]
+ current_len=len(header)+len(footer)
+ for line in lines:
+  line_len=len(line)+1
+  if current and current_len+line_len>max_chars:
+   chunks.append("\n".join(current))
+   current=[]
+   current_len=len(header)+len(footer)
+  current.append(line)
+  current_len+=line_len
+ if current:
+  chunks.append("\n".join(current))
+ for index,chunk in enumerate(chunks):
+  ending=footer if index==len(chunks)-1 else "\n(পরবর্তী মেসেজে আরও সার্ভিসের দাম আছে।)"
+  await m.answer(header+chunk+ending,parse_mode="HTML")
+
 async def category(c:CallbackQuery,state:FSMContext):
  if c.data.startswith("group:"):
   kind=c.data.split(":",1)[1]
@@ -910,9 +932,12 @@ async def admin_action(c:CallbackQuery,state:FSMContext):
   await c.answer("Service "+("ON" if active else "OFF"))
   await c.message.answer(f"Service {sid} is now {'ON' if active else 'OFF'}.")
  elif a in ("svcname","svcprice"):
+  # Acknowledge the inline button immediately so Telegram does not keep spinning.
+  await c.answer()
   sid=int(c.data.split(":",2)[2]); await state.update_data(edit_service_id=sid)
   if a=="svcname": await state.set_state(Steps.edit_service_name); await c.message.answer("নতুন Service Name লিখুন।")
   else: await state.set_state(Steps.edit_service_price); await c.message.answer("নতুন Price লিখুন (প্রতি 1K / fixed package price)।")
+  return
  elif a=="delcat": await state.set_state(Steps.deletecat); await c.message.answer("Send category ID to delete.")
  elif a=="mindeposit":
   async with Session() as s: current=await get_min_deposit(s)
