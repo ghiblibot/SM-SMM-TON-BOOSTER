@@ -321,6 +321,8 @@ def normalize_button_text(value):
  return text
 async def handle_order_menu(m:Message,state:FSMContext):
  choice=normalize_button_text(m.text)
+ if choice=="⬅️ BACK":
+  await state.clear(); await m.answer("Main Menu",reply_markup=keyboard(m.from_user.id in ADMINS)); return True
  if choice=="⬅️ MAIN MENU":
   await state.clear(); await m.answer("Main Menu",reply_markup=keyboard(m.from_user.id in ADMINS)); return True
  routes={"💸 MONEY":account,"💰 DEPOSIT":None,"🎧 SUPPORT":support,"🔔 PRICE & INFO":price_info,"🧬 REFER & EARN":None,"📦 MY ORDER":orders,"📜 HISTORY":history,"Admin Panel":admin}
@@ -398,6 +400,10 @@ async def check_join(c:CallbackQuery):
   except Exception:
    return await c.message.answer("⚠️ Membership যাচাই করা যাচ্ছে না। Admin-কে দুই চ্যানেলেই bot Admin করতে বলুন।")
  await c.message.answer("✅ দুইটি চ্যানেলেই Join নিশ্চিত হয়েছে। এখন /start দিয়ে বট ব্যবহার করুন।",reply_markup=keyboard(c.from_user.id in ADMINS))
+async def back_to_main(m:Message,state:FSMContext):
+ await state.clear()
+ await m.answer("Main Menu",reply_markup=keyboard(m.from_user.id in ADMINS))
+
 async def start(m:Message):
  p=(m.text or "").split(maxsplit=1); ref=int(p[1]) if len(p)>1 and p[1].isdigit() else None
  async with Session() as s: await ensure_user(s,m.from_user,ref); await s.commit()
@@ -662,7 +668,8 @@ async def order_confirm(c:CallbackQuery,state:FSMContext):
   external_id=str(result["order"])
   async with Session() as s:
    row=await s.get(Order,oid); row.provider_order_id=external_id; row.status="processing"; await s.commit()
-  await c.message.edit_text(f" <b>Order Submitted Successfully</b>\n━━━━━━━━━━━━━━━━━━━━\n Order ID: <code>{external_id}</code>\n Service: <b>{service_name}</b>\n Quantity: <b>{q}</b>\n Paid: <b>{total:.2f} BDT</b>\n Status: <b>Processing</b>\n Balance: <b>{bal:.2f} BDT</b>",parse_mode="HTML",reply_markup=keyboard(c.from_user.id in ADMINS))
+  await c.message.edit_text(f" <b>Order Submitted Successfully</b>\n━━━━━━━━━━━━━━━━━━━━\n Order ID: <code>{external_id}</code>\n Service: <b>{service_name}</b>\n Quantity: <b>{q}</b>\n Paid: <b>{total:.2f} BDT</b>\n Status: <b>Processing</b>\n Balance: <b>{bal:.2f} BDT</b>",parse_mode="HTML")
+   await c.bot.send_message(c.from_user.id,"Main Menu থেকে পরবর্তী কাজ নির্বাচন করুন।",reply_markup=keyboard(c.from_user.id in ADMINS))
   for aid in ADMINS:
    try: await c.bot.send_message(aid,f"Auto order sent ✓\nLocal Order: #{oid}\nProvider Order: {external_id}\nUser: {c.from_user.id}\nService: {service_name}\nQuantity: {q}\nPaid: {total:.2f} BDT")
    except Exception: pass
@@ -681,8 +688,10 @@ async def order_confirm(c:CallbackQuery,state:FSMContext):
     row.status="cancelled"
     if u: u.balance=Decimal(u.balance or 0)+total
     await s.commit()
-  await c.message.edit_text(" Provider order failed. আপনার টাকা Balance-এ ফেরত দেওয়া হয়েছে।\nকারণ: "+str(e)[:250],reply_markup=keyboard(c.from_user.id in ADMINS))
-  await c.answer("Provider rejected order",show_alert=True)
+  await c.message.edit_text(" Provider order failed. আপনার টাকা Balance-এ ফেরত দেওয়া হয়েছে।\nকারণ: "+str(e)[:250])
+   await c.bot.send_message(c.from_user.id,"Main Menu থেকে পরবর্তী কাজ নির্বাচন করুন।",reply_markup=keyboard(c.from_user.id in ADMINS))
+   try: await c.answer("Provider rejected order",show_alert=True)
+   except Exception: pass
 async def order_back(c:CallbackQuery,state:FSMContext):
  await c.answer()
  data=await state.get_data()
@@ -1358,6 +1367,7 @@ async def main():
  dp.callback_query.register(admin_action,F.data.startswith("adm:")); dp.callback_query.register(select_service_category,F.data.startswith("svcaddcat:")); dp.callback_query.register(deposit_review,F.data.startswith("dapprove:") | F.data.startswith("dreject:")); dp.callback_query.register(order_confirm,F.data=="order:confirm"); dp.callback_query.register(order_back,F.data=="order:back"); dp.callback_query.register(order_cancel,F.data=="order:cancel"); dp.callback_query.register(order_status_action,F.data.startswith("orderstatus:")); dp.callback_query.register(history_page,F.data.startswith("history:"))
  dp.message.register(quantity,Steps.qty); dp.message.register(target,Steps.target); dp.message.register(provider_extra_input,Steps.provider_extra); dp.message.register(deposit_amount,Steps.deposit)
  dp.message.register(add_category,Steps.category); dp.message.register(add_provider_server,Steps.add_server); dp.message.register(provider_url_input,Steps.provider_url); dp.message.register(provider_key_input,Steps.provider_key); dp.message.register(provider_markup_input,Steps.provider_markup); dp.message.register(referral_percent_input,Steps.referral_percent); dp.message.register(service_name,Steps.service_name); dp.message.register(service_price,Steps.service_price); dp.message.register(edit_service_name,Steps.edit_service_name); dp.message.register(edit_service_price,Steps.edit_service_price); dp.message.register(add_service,Steps.service); dp.message.register(delete_category,Steps.deletecat); dp.message.register(set_min_deposit,Steps.min_deposit); dp.message.register(add_payment_method,Steps.payment_method); dp.message.register(set_payment_number,Steps.payment_number)
+ dp.message.register(back_to_main,F.text.func(lambda value: normalize_button_text(value)=="⬅️ BACK"))
  import uvicorn
  from fastapi import Request, HTTPException
  from webapp import app as website_app, crypto_deposit_poller
