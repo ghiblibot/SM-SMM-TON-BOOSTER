@@ -1411,7 +1411,11 @@ async def main():
     if update and update.message and update.message.from_user:
      await bot.send_message(update.message.from_user.id,"দুঃখিত, এই অনুরোধটি সম্পন্ন করতে সমস্যা হয়েছে। আবার চেষ্টা করুন অথবা /start দিন।")
     elif update and update.callback_query:
-     await update.callback_query.answer("এই কাজটি সম্পন্ন হয়নি। আবার চেষ্টা করুন।",show_alert=True)
+     try:
+      await update.callback_query.answer("এই কাজটি সম্পন্ন হয়নি। আবার চেষ্টা করুন।",show_alert=True)
+     except Exception:
+      pass
+     await bot.send_message(update.callback_query.from_user.id,"দুঃখিত, বাটনটি সম্পন্ন করতে সমস্যা হয়েছে। আবার চাপুন অথবা /start দিন।")
    except Exception:
     log.exception("Failed to send webhook error fallback")
   return {"ok":True}
