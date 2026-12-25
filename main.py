@@ -401,6 +401,17 @@ async def check_join(c:CallbackQuery):
    return await c.message.answer("⚠️ Membership যাচাই করা যাচ্ছে না। Admin-কে দুই চ্যানেলেই bot Admin করতে বলুন।")
  await c.message.answer("✅ দুইটি চ্যানেলেই Join নিশ্চিত হয়েছে। এখন /start দিয়ে বট ব্যবহার করুন।",reply_markup=keyboard(c.from_user.id in ADMINS))
 async def back_to_main(m:Message,state:FSMContext):
+ choice=normalize_button_text(m.text)
+ current=await state.get_state()
+ if choice=="⬅️ BACK":
+  # Keep the existing order-step navigation instead of losing the user's place.
+  if current==Steps.qty.state: return await quantity(m,state)
+  if current==Steps.target.state: return await target(m,state)
+  if current==Steps.provider_extra.state: return await provider_extra_input(m,state)
+  if current==Steps.order_service.state: return await services(m,state)
+  if current and m.from_user.id in ADMINS:
+   await state.clear()
+   return await admin(m)
  await state.clear()
  await m.answer("Main Menu",reply_markup=keyboard(m.from_user.id in ADMINS))
 
@@ -1356,6 +1367,9 @@ async def main():
  dp.message.outer_middleware(MandatoryJoinMiddleware())
  dp.callback_query.outer_middleware(MandatoryJoinMiddleware())
  dp.message.register(start,CommandStart()); dp.message.register(cancel,Command("cancel"))
+ # Navigation controls must be checked before FSM text handlers so BACK never gets
+ # mistaken for a quantity, URL, payment number, or other user input.
+ dp.message.register(back_to_main,F.text.func(lambda value: normalize_button_text(value) in {"⬅️ BACK","⬅️ MAIN MENU"}))
  dp.message.register(rename_category,Command("renamecat")); dp.message.register(rename_service,Command("renameservice"))
  dp.message.register(set_price,Command("setprice")); dp.message.register(set_min_deposit_command,Command("setmindeposit")); dp.message.register(add_payment_method,Steps.payment_method); dp.message.register(set_payment_number,Steps.payment_number); dp.message.register(toggle_service,Command("toggleservice"))
  dp.message.register(delete_service,Command("deleteservice"))
@@ -1367,7 +1381,6 @@ async def main():
  dp.callback_query.register(admin_action,F.data.startswith("adm:")); dp.callback_query.register(select_service_category,F.data.startswith("svcaddcat:")); dp.callback_query.register(deposit_review,F.data.startswith("dapprove:") | F.data.startswith("dreject:")); dp.callback_query.register(order_confirm,F.data=="order:confirm"); dp.callback_query.register(order_back,F.data=="order:back"); dp.callback_query.register(order_cancel,F.data=="order:cancel"); dp.callback_query.register(order_status_action,F.data.startswith("orderstatus:")); dp.callback_query.register(history_page,F.data.startswith("history:"))
  dp.message.register(quantity,Steps.qty); dp.message.register(target,Steps.target); dp.message.register(provider_extra_input,Steps.provider_extra); dp.message.register(deposit_amount,Steps.deposit)
  dp.message.register(add_category,Steps.category); dp.message.register(add_provider_server,Steps.add_server); dp.message.register(provider_url_input,Steps.provider_url); dp.message.register(provider_key_input,Steps.provider_key); dp.message.register(provider_markup_input,Steps.provider_markup); dp.message.register(referral_percent_input,Steps.referral_percent); dp.message.register(service_name,Steps.service_name); dp.message.register(service_price,Steps.service_price); dp.message.register(edit_service_name,Steps.edit_service_name); dp.message.register(edit_service_price,Steps.edit_service_price); dp.message.register(add_service,Steps.service); dp.message.register(delete_category,Steps.deletecat); dp.message.register(set_min_deposit,Steps.min_deposit); dp.message.register(add_payment_method,Steps.payment_method); dp.message.register(set_payment_number,Steps.payment_number)
- dp.message.register(back_to_main,F.text.func(lambda value: normalize_button_text(value)=="⬅️ BACK"))
  import uvicorn
  from fastapi import Request, HTTPException
  from webapp import app as website_app, crypto_deposit_poller
@@ -1383,6 +1396,7 @@ async def main():
   supplied=request.headers.get("X-Telegram-Bot-Api-Secret-Token","")
   if not secrets.compare_digest(supplied,webhook_secret):
    raise HTTPException(status_code=403,detail="Invalid webhook secret")
+  update=None
   try:
    payload=await request.json()
    update=Update.model_validate(payload,context={"bot":bot})
@@ -1391,7 +1405,19 @@ async def main():
    raise
   except Exception:
    log.exception("Telegram webhook update processing failed")
-   raise HTTPException(status_code=500,detail="Update processing failed")
+   # Acknowledge the update after a safe user-facing fallback. Returning 200
+   # prevents Telegram from retrying a partially processed payment/order update.
+   try:
+    if update and update.message and update.message.from_user:
+     await bot.send_message(update.message.from_user.id,"দুঃখিত, এই অনুরোধটি সম্পন্ন করতে সমস্যা হয়েছে। আবার চেষ্টা করুন অথবা /start দিন।")
+    elif update and update.callback_query:
+     try:
+      await update.callback_query.answer("এই কাজটি সম্পন্ন হয়নি। আবার চেষ্টা করুন।",show_alert=True)
+     except Exception:
+      pass
+     await bot.send_message(update.callback_query.from_user.id,"দুঃখিত, বাটনটি সম্পন্ন করতে সমস্যা হয়েছে। আবার চাপুন অথবা /start দিন।")
+   except Exception:
+    log.exception("Failed to send webhook error fallback")
   return {"ok":True}
 
  website_app.add_api_route("/telegram/webhook",telegram_webhook,methods=["POST"],include_in_schema=False)
