@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from urllib.parse import urlparse
 from sqlalchemy import text
 from aiogram import Bot, Dispatcher, F
+from aiogram import BaseMiddleware
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
@@ -359,6 +360,52 @@ async def ensure_user(s,tg,ref=None):
   parent=ref if ref and ref!=tg.id and await s.get(User,ref) else None
   u=User(id=tg.id,balance=Decimal("0"),referred_by=parent); s.add(u); await s.flush()
  return u
+PAYMENT_PROOF_JOIN_LINK="https://t.me/sm_smm_booster"
+OFFICIAL_JOIN_LINK="https://t.me/sm_smm_booster_official"
+PAYMENT_PROOF_CHANNEL_ID="@sm_smm_booster"
+OFFICIAL_CHANNEL_ID="@sm_smm_booster_official"
+class MandatoryJoinMiddleware(BaseMiddleware):
+ async def __call__(self, handler, event, data):
+  user=getattr(event,"from_user",None)
+  if user is None or user.id in ADMINS or (isinstance(event,CallbackQuery) and event.data=="join:check"):
+   return await handler(event,data)
+  bot=data.get("bot")
+  if bot is None:
+   return await handler(event,data)
+  joined=True
+  for channel in (OFFICIAL_CHANNEL_ID,PAYMENT_PROOF_CHANNEL_ID):
+   try:
+    member=await bot.get_chat_member(channel,user.id)
+    if member.status not in ("creator","administrator","member") and not (member.status=="restricted" and getattr(member,"is_member",False)):
+     joined=False
+   except Exception as e:
+    log.warning("Mandatory channel membership check failed for %s: %s",channel,str(e)[:120])
+    joined=False
+  if joined:
+   return await handler(event,data)
+  markup=InlineKeyboardMarkup(inline_keyboard=[
+   [InlineKeyboardButton(text="📢 Join Official Channel",url=OFFICIAL_JOIN_LINK)],
+   [InlineKeyboardButton(text="🧾 Join Payment Proof Channel",url=PAYMENT_PROOF_JOIN_LINK)],
+   [InlineKeyboardButton(text="✅ আমি Join করেছি — Check করুন",callback_data="join:check")],
+  ])
+  message="🔒 SM SMM TON BOOSTER ব্যবহার করতে নিচের দুইটি চ্যানেলেই Join করা বাধ্যতামূলক।\n\nদুইটিতে Join করার পর Check বাটনে চাপ দিন।"
+  if isinstance(event,Message):
+   await event.answer(message,reply_markup=markup)
+  elif isinstance(event,CallbackQuery):
+   await event.answer("আগে দুইটি চ্যানেলেই Join করুন।",show_alert=True)
+   try: await event.message.answer(message,reply_markup=markup)
+   except Exception: pass
+  return None
+async def check_join(c:CallbackQuery):
+ await c.answer("Membership যাচাই হচ্ছে…")
+ for channel in (OFFICIAL_CHANNEL_ID,PAYMENT_PROOF_CHANNEL_ID):
+  try:
+   member=await c.bot.get_chat_member(channel,c.from_user.id)
+   if member.status not in ("creator","administrator","member") and not (member.status=="restricted" and getattr(member,"is_member",False)):
+    return await c.message.answer("❌ দুইটি চ্যানেলেই Join করা হয়নি। Join করে আবার Check করুন。",reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="📢 Official Channel",url=OFFICIAL_JOIN_LINK)],[InlineKeyboardButton(text="🧾 Payment Proof Channel",url=PAYMENT_PROOF_JOIN_LINK)],[InlineKeyboardButton(text="✅ Check Again",callback_data="join:check")]]))
+  except Exception:
+   return await c.message.answer("⚠️ Membership যাচাই করা যাচ্ছে না। Admin-কে দুই চ্যানেলেই bot Admin করতে বলুন।")
+ await c.message.answer("✅ দুইটি চ্যানেলেই Join নিশ্চিত হয়েছে। এখন /start দিয়ে বট ব্যবহার করুন।",reply_markup=keyboard(c.from_user.id in ADMINS))
 async def start(m:Message):
  p=(m.text or "").split(maxsplit=1); ref=int(p[1]) if len(p)>1 and p[1].isdigit() else None
  async with Session() as s: await ensure_user(s,m.from_user,ref); await s.commit()
@@ -1279,6 +1326,8 @@ async def main():
   while not os.getenv("BOT_TOKEN","").strip(): await asyncio.sleep(30)
   TOKEN=os.getenv("BOT_TOKEN","").strip()
  bot=Bot(TOKEN); dp=Dispatcher()
+ dp.message.outer_middleware(MandatoryJoinMiddleware())
+ dp.callback_query.outer_middleware(MandatoryJoinMiddleware())
  dp.message.register(start,CommandStart()); dp.message.register(cancel,Command("cancel"))
  dp.message.register(rename_category,Command("renamecat")); dp.message.register(rename_service,Command("renameservice"))
  dp.message.register(set_price,Command("setprice")); dp.message.register(set_min_deposit_command,Command("setmindeposit")); dp.message.register(add_payment_method,Steps.payment_method); dp.message.register(set_payment_number,Steps.payment_number); dp.message.register(toggle_service,Command("toggleservice"))
@@ -1287,7 +1336,7 @@ async def main():
  dp.message.register(deposit_start,F.text.in_({"Deposit"," DEPOSIT","💰 DEPOSIT"})); dp.message.register(balance,F.text=="Balance")
  dp.message.register(support,F.text.in_({"Support"," SUPPORT","🎧 SUPPORT"})); dp.message.register(refer,F.text.in_({"Refer"," REFER & EARN","🧬 REFER & EARN"}))
  dp.message.register(orders,F.text.in_({"My Order"," MY ORDER","📦 MY ORDER"})); dp.message.register(price_info,F.text.in_({" PRICE & INFO","🔔 PRICE & INFO"})); dp.message.register(admin,F.text.in_({"Admin Panel","📌 Admin Panel"}))
- dp.callback_query.register(category,F.data.startswith("cat:") | F.data.startswith("group:")); dp.callback_query.register(choose_service,F.data.startswith("svc:"))
+ dp.callback_query.register(check_join,F.data=="join:check"); dp.callback_query.register(category,F.data.startswith("cat:") | F.data.startswith("group:")); dp.callback_query.register(choose_service,F.data.startswith("svc:"))
  dp.callback_query.register(admin_action,F.data.startswith("adm:")); dp.callback_query.register(select_service_category,F.data.startswith("svcaddcat:")); dp.callback_query.register(deposit_review,F.data.startswith("dapprove:") | F.data.startswith("dreject:")); dp.callback_query.register(order_confirm,F.data=="order:confirm"); dp.callback_query.register(order_back,F.data=="order:back"); dp.callback_query.register(order_cancel,F.data=="order:cancel"); dp.callback_query.register(order_status_action,F.data.startswith("orderstatus:")); dp.callback_query.register(history_page,F.data.startswith("history:"))
  dp.message.register(quantity,Steps.qty); dp.message.register(target,Steps.target); dp.message.register(provider_extra_input,Steps.provider_extra); dp.message.register(deposit_amount,Steps.deposit)
  dp.message.register(add_category,Steps.category); dp.message.register(add_provider_server,Steps.add_server); dp.message.register(provider_url_input,Steps.provider_url); dp.message.register(provider_key_input,Steps.provider_key); dp.message.register(provider_markup_input,Steps.provider_markup); dp.message.register(referral_percent_input,Steps.referral_percent); dp.message.register(service_name,Steps.service_name); dp.message.register(service_price,Steps.service_price); dp.message.register(edit_service_name,Steps.edit_service_name); dp.message.register(edit_service_price,Steps.edit_service_price); dp.message.register(add_service,Steps.service); dp.message.register(delete_category,Steps.deletecat); dp.message.register(set_min_deposit,Steps.min_deposit); dp.message.register(add_payment_method,Steps.payment_method); dp.message.register(set_payment_number,Steps.payment_number)
